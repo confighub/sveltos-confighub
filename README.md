@@ -552,8 +552,7 @@ The UI installer requires **Sveltos plugin v0.11.0 or newer**. For a new install
 cub plugin install confighub/sveltos-confighub@v0.15.0
 ```
 
-If the plugin is already installed, the same command upgrades it with `cub`
-v0.11.33. With an older `cub`, upgrade instead:
+If the plugin is already installed, upgrade instead:
 
 ```sh
 cub plugin upgrade sveltos-confighub@v0.15.0

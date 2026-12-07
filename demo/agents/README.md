@@ -23,8 +23,8 @@ page is that contract.
   configuration, and the agents' in `$AI_CHAOS_DIR/cub`, which the scripts
   use, are out of reach.
 - **The agent mark:** `CONFIGHUB_AGENT=<agent>`, which ConfigHub asks every
-  agent to set. From `cub` v0.11.31, `cub` then refuses a write without
-  `--change-desc` and never prompts, and ConfigHub's audit log shows the
+  agent to set. From `cub` v0.11.31, `cub` then refuses a change without a
+  description (`--change-desc`, or `--description`) and never prompts, and ConfigHub's audit log shows the
   change as an agent's. It records what made a change, not who: the service
   account is the identity.
 - **The clusters:** a kubeconfig made for the run (`KUBECONFIG`), with the
