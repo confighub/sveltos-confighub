@@ -156,8 +156,11 @@ PY
 
 model=()
 [ -n "${MODEL:-}" ] && model=(--model "$MODEL")
+# CONFIGHUB_AGENT marks every cub command the agent runs as an agent's. From
+# cub v0.11.31, cub then refuses a write without --change-desc and never
+# prompts, and ConfigHub's audit log shows the change as the agent's.
 env -u CUB_TOKEN -u CUB_SERVER -u CONFIGHUB_TOKEN -u GITHUB_TOKEN -u GH_TOKEN \
-  CUB_CONFIG="$cfg" CUB_CONTEXT="chaos-$agent" KUBECONFIG="$kubeconfig" KUBECACHEDIR="$work/.kube-cache" AI_CHAOS_DIR="$AI_CHAOS_DIR" \
+  CONFIGHUB_AGENT="$agent" CUB_CONFIG="$cfg" CUB_CONTEXT="chaos-$agent" KUBECONFIG="$kubeconfig" KUBECACHEDIR="$work/.kube-cache" AI_CHAOS_DIR="$AI_CHAOS_DIR" \
   claude -p "$task" ${model[@]+"${model[@]}"} --setting-sources project --settings "$settings" --permission-mode dontAsk \
     --append-system-prompt "$(sed -e "s|\$AI_CHAOS_DIR|$AI_CHAOS_DIR|g" -e "s|\$DEMO|$DEMO|g" "$here/$agent.md")" \
     --tools "$tools" --strict-mcp-config \

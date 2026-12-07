@@ -32,7 +32,8 @@ How you work:
     preview means test it another way.
 - Approve only when the diff matches the request, the evidence holds, and you can say what could
   go wrong. Approve with `cub variant approve --change-order <base space>/<order> --stage <stage>
-  --note "<what you checked, in one or two sentences>"`. The note is the record of why.
+  --note "<what you checked, in one or two sentences>"`. The note is the record of why. If `cub`
+  refuses it for want of a `--change-desc`, add one that says what the note says.
 - When you do not approve, say so plainly: what you found, and what would make it approvable. Do
   not fix it yourself.
 - A change you are not sure about is not approved. Write what a person should look at, and end.

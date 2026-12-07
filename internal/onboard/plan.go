@@ -30,6 +30,8 @@ const (
 	// MinimumCub is the first cub that issues service-account tokens with no
 	// expiry (cub serviceaccount token create), which apply.sh gives Sveltos.
 	// The gateway taking them as username token was measured on ConfigHub v0.9.5.
+	// From v0.11.33 such a token works at the registry only, which is all
+	// Sveltos uses it for, and ConfigHub's docs give Sveltos the same Secret.
 	MinimumCub = "v0.8.13"
 	// tokenJTIAnnotation on the gateway Secret records which token it holds, so a
 	// re-run can tell whether ConfigHub still takes it.
