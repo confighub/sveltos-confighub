@@ -846,35 +846,23 @@ func HandoverScript(plan *Plan) string {
 			L = append(L, line("save", "configmap", str(meta["name"]), str(meta["namespace"])))
 		}
 	}
-	type handover struct{ member Member }
-	var pending []handover
+	var order []string
+	byName := map[string]Member{}
+	deps := map[string][]string{}
 	for _, p := range live {
 		for _, m := range p.Members {
 			if m.Live {
-				pending = append(pending, handover{m})
+				order = append(order, m.Name)
+				byName[m.Name] = m
+				deps[m.Name] = dependsOnOf(m.Source)
 			}
 		}
 	}
 	// A live profile another live profile depends on cannot leave first:
 	// Sveltos holds its deletion, Blocked, until the dependent is gone. So each
 	// dependent is handed over before what it depends on.
-	for len(pending) > 0 {
-		next := 0
-		for i, h := range pending {
-			needed := false
-			for _, other := range pending {
-				if contains(dependsOnOf(other.member.Source), h.member.Name) {
-					needed = true
-				}
-			}
-			if !needed {
-				next = i
-				break
-			}
-		}
-		h := pending[next]
-		pending = append(pending[:next], pending[next+1:]...)
-		m := h.member
+	for _, name := range dependentsFirst(order, deps) {
+		m := byName[name]
 		L = append(L, "",
 			"echo "+q("== "+m.Name),
 			fmt.Sprintf("if ! found clusterprofile %s; then", m.Name),
