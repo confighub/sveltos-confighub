@@ -40,8 +40,12 @@ Angel repairs it, and proposes what stops it happening again:
 
 It needs the fleet onboarded (scenario 00), and stands alone: it does not
 depend on outages 1 and 2. Rebuilding three clusters takes about two minutes;
-the outage, about an hour with the agents and the approvals. The way Sveltos
-treats a rebuilt cluster is with the Sveltos maintainers, as a question: if
+the outage, about an hour with the agents and the approvals. Sveltos v1.16.1
+still treats a rebuilt cluster this way: on kind, a cluster rebuilt and
+registered again got nothing for five minutes while its summary read
+Provisioned, and the redeploy mark delivered to it within five seconds
+([the log](../proof/repave-v1.16.1-2026-12-08.log)). Why is an open question
+for the Sveltos maintainers, with no issue open for it upstream yet; if
 their answer changes it, this page will say so.
 
 ```bash
