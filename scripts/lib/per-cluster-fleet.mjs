@@ -274,10 +274,16 @@ export function sveltosAgentPreloaded(version) {
 // namespaced Profiles): its Helm chart moves that image, in the controller and
 // its init container, and nothing else, not even --version. The sveltos
 // repository has no v1.16.1 manifest, so a fleet on v1.16.1 applies v1.16.0's
-// with this swap, as the chart does.
+// with this swap, as the chart does. Given the manifest's own addon controller,
+// it returns the manifest as it is, once it has found that image in it.
 export function withAddonController(manifest, version, addonControllerImage) {
   const pinned = `docker.io/projectsveltos/addon-controller:${version}`;
   const lines = String(manifest).split("\n");
+  if (addonControllerImage === pinned) {
+    check(lines.some((line) => /^[ \t]*image:[ \t]*/.test(line) && line.trim() === `image: ${pinned}`),
+      `the Sveltos ${version} manifest has no image line for ${pinned}`);
+    return String(manifest);
+  }
   const swapped = lines.map((line) =>
     (/^[ \t]*image:[ \t]*/.test(line) && line.trim() === `image: ${pinned}` ? line.replace(pinned, addonControllerImage) : line));
   const count = swapped.filter((line, i) => line !== lines[i]).length;

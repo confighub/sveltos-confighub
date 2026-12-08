@@ -456,7 +456,7 @@ That's what makes a change an assistant prepared safe to accept.
 ## Try it on your laptop
 
 Each example builds its own [kind](https://kind.sigs.k8s.io) clusters,
-installs Sveltos v1.16.1, and runs the whole story against your ConfigHub
+installs Sveltos v1.18.0, and runs the whole story against your ConfigHub
 organization. Each has a recorded log of a real run, made on Sveltos v1.15.0.
 
 | Example | What it shows |
@@ -497,7 +497,7 @@ cluster: `npm run verify`, `go test ./...` and, for the demo, `bash demo/verify.
 
 ## Status
 
-`cub sveltos` needs `cub` v0.8.13 or newer, and ConfigHub v0.8.2 or newer for live status. It is tested on kind with Sveltos v1.16.1. It has not
+`cub sveltos` needs `cub` v0.8.13 or newer, and ConfigHub v0.8.2 or newer for live status. It is tested on kind with Sveltos v1.16.1 and v1.18.0. It has not
 run in a production fleet yet.
 
 To stop a rollout part-way, abort its change order, then undo it in each Space

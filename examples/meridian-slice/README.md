@@ -61,8 +61,7 @@ Recorded on kind on 2026-09-28 with stock Sveltos v1.15.0, Kyverno, and
 `cub sveltos` v0.5.1 as released, by running [run.sh](run.sh) against a
 fleet from [kind-fleet.mjs](kind-fleet.mjs). The full output is
 [rehearsal-2026-09-28.log](rehearsal-2026-09-28.log). `kind-fleet.mjs` now installs
-Sveltos v1.16.1, which has the addon controller's security fix; this example
-has not been run again on it.
+Sveltos v1.18.0; this example has not been run again on it.
 
 | Step | Measured |
 | --- | --- |

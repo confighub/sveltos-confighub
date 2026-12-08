@@ -1,4 +1,4 @@
-// The example fleet on kind: a management cluster running Sveltos v1.16.1
+// The example fleet on kind: a management cluster running Sveltos v1.18.0
 // (which registers itself as mgmt/mgmt) and the three clusters my-fleet.yaml
 // describes, registered as SveltosClusters with its env and region labels.
 // --join registers a fourth, staging-us, the way a new cluster joins.
@@ -17,12 +17,12 @@ import { parseDocs } from "../../scripts/lib/proof-common.mjs";
 import { manifestImages, preloadSveltosImages, withAddonController, writeDocuments } from "../../scripts/lib/per-cluster-fleet.mjs";
 
 const W = process.env.ONBOARD_DIR ?? join(tmpdir(), "sveltos-onboard");
-const VERSION = "v1.16.0";
+const VERSION = "v1.18.0";
 const MANIFEST_URL = `https://raw.githubusercontent.com/projectsveltos/sveltos/${VERSION}/manifest/manifest.yaml`;
-const MANIFEST_SHA = "5381af32cf8d0ee7c9cf2d86f17d30826ae1344b9a65208fb614f94fd55fc303";
-// Sveltos v1.16.1: v1.16.0's manifest with the addon controller's security
-// fix, as its Helm chart installs it (see withAddonController).
-const ADDON_CONTROLLER = "docker.io/projectsveltos/addon-controller:v1.16.1";
+const MANIFEST_SHA = "b168d0c0e11afe289341f6f8c7dfc34458c504dd4fd17eb6bf5583d02d6629d3";
+// The manifest's own addon controller. A patch release of the addon
+// controller alone, as v1.16.1 was, goes here (see withAddonController).
+const ADDON_CONTROLLER = `docker.io/projectsveltos/addon-controller:${VERSION}`;
 const MGMT = "ob-mgmt";
 const WORKLOADS = [
   { kind: "ob-staging-eu", name: "staging-eu", labels: { env: "staging", region: "eu" } },

@@ -75,9 +75,9 @@ Measured on ConfigHub (v0.6.5 where a log records the version) and on kind with 
 - **What happens:** the field's description says `healthStatus`, but the agent reads `status`. With `healthStatus`, every report is rejected: `spec.resourceStatuses[0].healthStatus: Unsupported value: ""`.
 - **Measured:** 30 September.
 
-**A ClusterHealthCheck chooses clusters by label only.**
-- **What happens:** it has no `clusterRefs`, while a delivery profile names its one cluster.
-- **What to do:** `cub sveltos` selects by the profile's own labels, with every class of a component. For a profile that uses `clusterRefs`, it selects every cluster Sveltos manages, and the check names its workloads, so other clusters pass.
+**A ClusterHealthCheck chooses clusters by label only, before Sveltos v1.17.0.**
+- **What happens:** it has no `clusterRefs` before v1.17.0, while a delivery profile names its one cluster.
+- **What to do:** `cub sveltos` selects by the profile's own labels, with every class of a component. For a profile that uses `clusterRefs`, it selects every cluster Sveltos manages, and the check names its workloads, so other clusters pass. Sveltos v1.17.0 adds `clusterRefs` to ClusterHealthCheck; `cub sveltos` does not use it yet, as the ClusterHealthCheck of earlier releases has no such field.
 
 **A custom resource listed before its CRD stops a fresh cluster.**
 - **What happens:** without `continueOnError`, Sveltos stops at the first object that fails, on every retry. NVIDIA's GPU operator chart does this.
@@ -85,6 +85,10 @@ Measured on ConfigHub (v0.6.5 where a log records the version) and on kind with 
 
 **A new release reaches a cluster within the fetch interval, unless `apply.sh` published it.**
 - **What happens:** delivery profiles fetch every minute. `apply.sh` (and so `cub sveltos watch`) marks each delivery profile with its variant's newest release, `profile.projectsveltos.io/redeploy: release-<n>`; on Sveltos v1.16.0 and later a new mark makes Sveltos fetch within seconds: in a test on kind with v1.16.1, the cluster was re-applied 11 seconds after the script's mark, and the other variants' profiles were left alone. A release published some other way waits for the next fetch. With `--management-release`, the delivery profiles come from the management record, and are not marked ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
+
+**A cluster rebuilt under the same name can get nothing back.**
+- **What happens:** Sveltos keeps its record that every profile was delivered to the cluster, so a cluster deleted, created again empty and registered again at the same address gets nothing, while its ClusterSummary reads `Provisioned`. Since v1.17.0, Sveltos delivers everything again to a cluster it saw go down first: on v1.18.0, a cluster left down until Sveltos marked it so, after 170 seconds (three failed connection checks), had its deliveries back 15 seconds after it returned; one registered again 47 seconds after the delete got nothing for five minutes. On v1.16.1 even a cluster Sveltos saw go down got nothing (8 December 2026, kind; [the log](../../demo/proof/repave-v1.18.0-2026-12-08.log)).
+- **What to do:** after rebuilding a cluster, change the `profile.projectsveltos.io/redeploy` annotation on each profile that matches it: everything was there within five seconds. Or delete its SveltosCluster before registering it again, so that Sveltos takes it as a new cluster. Outage 3 of the [demo](../../demo/scenarios/03-repave.md) is this.
 
 **A health check that never passes leaves the profile `Provisioning`.**
 - **What happens:** the delivery profiles set no `maxConsecutiveFailures`, so Sveltos retries without end. From v1.16.0 that limit counts health checks too: on v1.16.1, with a limit of 3, a check that never passed ended `FailedNonRetriable` at the fourth failure, Sveltos stopped retrying, and a new release reset the count (8 December 2026, kind). The delivery profiles do not set one: a failure that passes on its own, such as a webhook down for a while or, perhaps, a cluster out of reach (not measured on v1.16; v1.17.0 skips such a cluster until it is back), would leave the cluster `FailedNonRetriable` until someone publishes a new release, and retrying is what lets delivery heal without anyone. A failure that does not pass is shown all the same, by `cub sveltos status` and the profile's `consecutiveFailures` ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
