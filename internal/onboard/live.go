@@ -185,54 +185,77 @@ func fieldOwners(apply Runner, kubeconfig string, stored []byte, releaseNamespac
 		if runErr != nil {
 			conflicts = applyConflicts(string(out))
 		}
-		refused := runErr != nil && len(conflicts) == 0
+		var changed []string
 		if len(conflicts) > 0 {
-			conflicts = changedFields(kubectl, dryRun, conflicts)
+			changed = changedFields(kubectl, dryRun, conflicts)
 		}
 		os.Remove(f.Name())
-		if refused {
+		if runErr != nil && len(conflicts) == 0 {
 			if len(out) == 0 {
 				return nil, nil, fmt.Errorf("dry-run applying %s: %w", label, runErr)
 			}
 			unchecked = append(unchecked, label+": "+firstLine(string(out)))
 			continue
 		}
-		for _, c := range conflicts {
-			owned = append(owned, fmt.Sprintf("%s: %s, set by %s", label, c.path, c.manager))
+		for _, c := range changed {
+			owned = append(owned, label+": "+c)
 		}
 	}
 }
 
-// changedFields keeps the conflicts on fields the apply would change. The
+// changedFields names each conflicting field the apply would change, with
+// who set it, its value on the cluster and the value it would get. The
 // server reports a conflict whenever the released value is written
 // differently from the stored one, so a cpu request of "0.1", which the
-// cluster keeps as "100m", conflicts with whoever set it. It drops those:
-// it dry-runs the apply again, forcing the conflicts, and drops each field
-// that comes out as the cluster holds it now. If either object cannot be
-// read, it keeps them all.
-func changedFields(kubectl func(...string) ([]byte, error), dryRun []string, conflicts []conflict) []conflict {
-	live, err := kubectl("get", "-o", "json")
-	if err != nil {
-		return conflicts
-	}
-	forced, err := kubectl(append(dryRun, "--force-conflicts", "-o", "json")...)
-	if err != nil {
-		return conflicts
-	}
+// cluster holds as "100m", conflicts with whoever set it. changedFields
+// drops those: it reads the object, dry-runs the apply again forcing the
+// conflicts, and drops each field that would come out as it is. If either
+// cannot be read, it names every field, without values.
+func changedFields(kubectl func(...string) ([]byte, error), dryRun []string, conflicts []conflict) []string {
 	var before, after any
-	if decodeObject(live, &before) != nil || decodeObject(forced, &after) != nil {
-		return conflicts
+	live, err := kubectl("get", "-o", "json")
+	if err == nil {
+		err = decodeObject(live, &before)
 	}
-	var changed []conflict
+	if err == nil {
+		var forced []byte
+		forced, err = kubectl(append(dryRun, "--force-conflicts", "-o", "json")...)
+		if err == nil {
+			err = decodeObject(forced, &after)
+		}
+	}
+	var changed []string
 	for _, c := range conflicts {
+		if err != nil {
+			changed = append(changed, fmt.Sprintf("%s, set by %s", c.path, c.manager))
+			continue
+		}
 		was, ok1 := fieldValue(before, c.path)
 		would, ok2 := fieldValue(after, c.path)
 		if ok1 && ok2 && reflect.DeepEqual(was, would) {
 			continue
 		}
-		changed = append(changed, c)
+		changed = append(changed, fmt.Sprintf("%s is %s, set by %s, and would be %s", c.path, fieldShown(was, ok1), c.manager, fieldShown(would, ok2)))
 	}
 	return changed
+}
+
+// fieldShown shows a field's value in a line: a string or number as it is,
+// a map or list as JSON, either cut to 40 characters.
+func fieldShown(v any, found bool) string {
+	if !found {
+		return "absent"
+	}
+	s := fmt.Sprint(v)
+	switch v.(type) {
+	case map[string]any, []any:
+		b, _ := json.Marshal(v)
+		s = string(b)
+	}
+	if len(s) > 40 {
+		s = s[:37] + "..."
+	}
+	return s
 }
 
 // decodeObject decodes the JSON object kubectl printed, past any warning

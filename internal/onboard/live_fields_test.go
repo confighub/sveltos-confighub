@@ -76,9 +76,9 @@ data: {b: "2"}
 		t.Fatal(err)
 	}
 	want := []string{
-		"Deployment web: .spec.replicas, set by kubectl (scale)",
-		`Deployment web: .spec.template.spec.containers[name="web"].env[name="MODE"].value, set by kubectl-set`,
-		"ConfigMap settings: .data.a, set by kubectl-edit",
+		"Deployment web: .spec.replicas is 3, set by kubectl (scale), and would be 1",
+		`Deployment web: .spec.template.spec.containers[name="web"].env[name="MODE"].value is loud, set by kubectl-set, and would be quiet`,
+		"ConfigMap settings: .data.a is 2, set by kubectl-edit, and would be 1",
 	}
 	if strings.Join(owned, "\n") != strings.Join(want, "\n") || len(unchecked) != 0 {
 		// The cpu request, "0.1" as released and "100m" as the server

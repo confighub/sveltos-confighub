@@ -389,12 +389,13 @@ since: a `kubectl scale`, a `kubectl edit`, an operator or an autoscaler.
 So the script also dry-runs each released object on the cluster
 (`cub sveltos compare --fields`): a server-side apply under a field manager
 of its own, which changes nothing. Each field the apply would take from
-someone else is named, with who set it, and stops the handover too:
+someone else is named, with its value, who set it and the value the
+handover would give it, and stops the handover too:
 
 ```text
 eu-central-prod1 web: the handover would change fields set on the cluster, which a dry run names with who set them:
-  - Deployment web: .spec.replicas, set by kubectl (scale)
-  - ConfigMap settings: .data.a, set by kubectl-edit
+  - Deployment web: .spec.replicas is 3, set by kubectl (scale), and would be 1
+  - ConfigMap settings: .data.a is 2, set by kubectl-edit, and would be 1
 ```
 
 A value written another way but equal, such as a cpu request released as

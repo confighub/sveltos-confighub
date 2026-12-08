@@ -1374,21 +1374,21 @@ func TestCompareLive(t *testing.T) {
 	}
 	r, err = CompareLive(world(false, one, twoObjects), hub, fields)
 	if err != nil || len(applied) != 4 || len(r.Owned) != 2 || len(r.Unchecked) != 0 ||
-		r.Owned[0] != "Deployment p: .spec.replicas, set by kubectl (scale)" ||
-		r.Owned[1] != `Deployment p: .spec.template.spec.containers[name="web"].env[name="MODE"].value, set by kubectl-set` {
+		r.Owned[0] != "Deployment p: .spec.replicas is 3, set by kubectl (scale), and would be 2" ||
+		r.Owned[1] != `Deployment p: .spec.template.spec.containers[name="web"].env[name="MODE"].value is loud, set by kubectl-set, and would be quiet` {
 		t.Errorf("each conflicting field is named with who set it: %q %q %v (%d calls)", r.Owned, r.Unchecked, err, len(applied))
 	}
 	// A conflict on a value the apply would leave as it is, such as a cpu
 	// request written "0.1" that the cluster keeps as "100m", is dropped.
 	applied, forced = nil, deployment(2, "loud")
 	r, err = CompareLive(world(false, one, twoObjects), hub, fields)
-	if err != nil || len(r.Owned) != 1 || r.Owned[0] != "Deployment p: .spec.replicas, set by kubectl (scale)" {
+	if err != nil || len(r.Owned) != 1 || r.Owned[0] != "Deployment p: .spec.replicas is 3, set by kubectl (scale), and would be 2" {
 		t.Errorf("a field the apply leaves as it is is not named: %q %v", r.Owned, err)
 	}
-	// If the object cannot be read, every conflict stands.
+	// If the object cannot be read, every conflict stands, without values.
 	applied, live = nil, nil
 	r, err = CompareLive(world(false, one, twoObjects), hub, fields)
-	if err != nil || len(r.Owned) != 2 {
+	if err != nil || len(r.Owned) != 2 || r.Owned[0] != "Deployment p: .spec.replicas, set by kubectl (scale)" {
 		t.Errorf("an object that cannot be read keeps its conflicts: %q %v", r.Owned, err)
 	}
 	// A refusal that is not a conflict leaves the object unchecked, with why.
