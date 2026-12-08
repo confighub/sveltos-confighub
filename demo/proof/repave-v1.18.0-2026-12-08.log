@@ -33,12 +33,14 @@
 # Part 2, v1.18.0, slow rebuild (22:40): prod-us stayed deleted until Sveltos
 # marked its SveltosCluster Down, 170 seconds after the delete (three failed
 # connection checks, consecutiveFailureThreshold 3), with a ClusterUnreachable
-# event. Rebuilt and registered again, it was Healthy within 20 seconds, with
-# a ClusterRecovered event, and podinfo's pods were on it within 15 seconds,
-# with no mark. Sveltos v1.17.0's release notes say a SveltosCluster whose
-# connection is down is skipped and reconciled again when it is back; this is
-# that. The summary read Failed after a health check that ran before the pods
-# were available, and Provisioned on the retry, at 22:45:17 (read separately).
+# event. Rebuilt and registered again, it read Healthy again by 22:44:00,
+# with a ClusterRecovered event. Sveltos applied podinfo-prod-us at 22:44:06,
+# with no mark, and the loop's first look, at about 22:44:15, found
+# podinfo's pods on the cluster. Sveltos v1.17.0's release notes say a
+# SveltosCluster whose connection is down is skipped and reconciled again
+# when it is back; this is that. The summary read Failed after a health
+# check that ran before the pods were available, and Provisioned on the
+# retry, at 22:45:17 (read separately).
 # The events have no lastTimestamp, which kubectl prints as null.
 #
 # Part 3, v1.16.1, the same slow rebuild, without ConfigHub: the fleet from

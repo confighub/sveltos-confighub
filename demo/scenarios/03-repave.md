@@ -48,7 +48,7 @@ Provisioned, and the redeploy mark delivered to it within five seconds
 a cluster again when its connection comes back, Sveltos delivers everything
 again to a cluster it saw go down first: on v1.18.0, a
 cluster left down until Sveltos marked it so, after 170 seconds, got its
-deliveries back within 15 seconds of returning. Rebuilt and registered again
+deliveries back within 15 seconds of reading Healthy again. Rebuilt and registered again
 within a minute, it still got nothing; on v1.16.1, even a cluster Sveltos saw
 go down got nothing ([the log](../proof/repave-v1.18.0-2026-12-08.log)). The
 demo installs v1.16.1, so the outage does not depend on how long the repave
