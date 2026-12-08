@@ -438,7 +438,7 @@ func TestProposeOnlyApplyScript(t *testing.T) {
 	heldUser, heldJTI = "6f1c9a40-worker-id", ""
 	out, calls, err = run("sveltos-kyverno-prod-us", "", true)
 	if err != nil || !strings.Contains(calls, "serviceaccount token create sveltos-delivery ") ||
-		!strings.Contains(out, "delete it, once Sveltos has fetched with the token: cub worker delete --space sveltos-targets server-worker") {
+		!strings.Contains(out, "delete the old worker once Sveltos has fetched with the token: cub worker delete --space sveltos-targets server-worker") {
 		t.Errorf("a Secret holding a worker's credential is replaced, and the old worker named: %v\n%s", err, out)
 	}
 	heldUser, live = "", ""
@@ -489,16 +489,26 @@ func TestOrderReleasedExpressions(t *testing.T) {
 		t.Fatalf("apply.sh has no order_released()")
 	}
 	body := script[start : start+strings.Index(script[start:], "\n}\n")]
+	// It counts releases with releases(), which apply.sh defines on one line.
+	from := strings.Index(script, "\nreleases() {")
+	if from < 0 || !strings.Contains(body, `n=$(releases "$1")`) {
+		t.Fatalf("order_released does not count with releases():\n%s", body)
+	}
+	body = script[from+1:from+1+strings.Index(script[from+1:], "\n")] + "\n" + body
 	var filters [][]string
 	for _, m := range regexp.MustCompile(`-o (?:'jq=([^']*)'|jq=(\S+))`).FindAllStringSubmatch(body, -1) {
 		filters = append(filters, []string{m[0], m[1] + m[2]})
 	}
 	if len(filters) != 3 {
-		t.Fatalf("want 3 jq expressions in order_released, got %d:\n%s", len(filters), body)
+		t.Fatalf("want 3 jq expressions in releases and order_released, got %d:\n%s", len(filters), body)
 	}
 	for _, c := range []struct{ filter, input, want string }{
 		{filters[0][1], `[]`, "0"},
-		{filters[0][1], `[{"Release":{"Published":true}},{"Release":{"Published":false}}]`, "1"},
+		{filters[0][1], `[{"Release":{"Published":true,"UnitCount":2}},{"Release":{"Published":false,"UnitCount":2}}]`, "1"},
+		// The first release ConfigHub v0.11.33 makes, with no units, has no
+		// UnitCount, and releases nothing.
+		{filters[0][1], `[{"Release":{"Published":true,"DataSize":32}}]`, "0"},
+		{filters[0][1], `[{"Release":{"Published":true,"DataSize":32}},{"Release":{"Published":true,"UnitCount":1}}]`, "1"},
 		{filters[1][1], `{"Space":{"SpaceID":"id-v"}}`, "id-v"},
 		{filters[2][1], `{"ChangeOrder":{"ReleasedSpaceIDs":["id-x","id-v"]}}`, "id-x id-v"},
 		{filters[2][1], `{"ChangeOrder":{"ReleasedSpaceIDs":null}}`, ""},

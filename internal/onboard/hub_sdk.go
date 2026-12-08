@@ -473,7 +473,7 @@ func (h *SDKHub) Releases(space string) ([]HubRelease, error) {
 	}
 	// Named fields only: a release's bundle is large, and none of it is
 	// wanted here.
-	fields := "ReleaseID,ReleaseNum,SpaceID,OrganizationID,Published,TargetID,ManifestDigest,CreatedAt,LiveStatus"
+	fields := "ReleaseID,ReleaseNum,SpaceID,OrganizationID,Published,TargetID,ManifestDigest,CreatedAt,LiveStatus,UnitCount"
 	res, err := c.API.ListExtendedReleasesWithResponse(ctx, s.SpaceID, &goclientnew.ListExtendedReleasesParams{Select: &fields})
 	if cubapi.IsAPIError(err, res) {
 		return nil, cubapi.InterpretErrorGeneric(err, res)
@@ -487,7 +487,7 @@ func (h *SDKHub) Releases(space string) ([]HubRelease, error) {
 		if r == nil {
 			continue
 		}
-		hr := HubRelease{Num: int(r.ReleaseNum), Digest: r.ManifestDigest, Published: r.Published, CreatedAt: r.CreatedAt}
+		hr := HubRelease{Num: int(r.ReleaseNum), Digest: r.ManifestDigest, Published: r.Published, CreatedAt: r.CreatedAt, Units: int(r.UnitCount)}
 		hr.Current = s.ReleaseTargetID != nil && r.TargetID != nil && *r.TargetID == *s.ReleaseTargetID
 		if ls := r.LiveStatus; ls != nil {
 			hr.Live = &LiveStatus{
@@ -568,7 +568,9 @@ func (h *SDKHub) ReleasedSpaces(prefix string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	where := fmt.Sprintf("Published = true AND Space.Slug LIKE '%s%%'", prefix)
+	// A Space given a release Target gets a first release with no units at
+	// once, since ConfigHub v0.11.33, and it releases nothing.
+	where := fmt.Sprintf("Published = true AND UnitCount > 0 AND Space.Slug LIKE '%s%%'", prefix)
 	res, err := c.API.ListAllReleasesWithResponse(ctx, &goclientnew.ListAllReleasesParams{Where: &where})
 	if cubapi.IsAPIError(err, res) {
 		return nil, cubapi.InterpretErrorGeneric(err, res)

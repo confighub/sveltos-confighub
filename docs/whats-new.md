@@ -27,6 +27,31 @@ workers.
 The [onboarding guide](user/onboard-your-sveltos-fleet.md) is the full
 walkthrough.
 
+## 0.16.1, 2026-12-08
+
+**Works with ConfigHub and `cub` v0.11.33.** Two changes there stopped
+onboarding, both found recording the handover against ConfigHub (#88).
+
+- `cub unit create` no longer takes `--target`: a unit takes its Space's
+  release Target. `apply.sh` stopped at step 4, making the management
+  record. The management Space now gets its release Target as soon as it
+  is made, in every mode, and no unit is made with `--target`.
+- A Space given a release Target now gets a first release at once, with no
+  units in it. `apply.sh` took that for the variant's first release and
+  released nothing, so the delivery profiles would have delivered nothing;
+  `handover.sh` with `ACCEPT_DIFFERENCES=yes` still stepped the live
+  profiles aside for them, which left the objects in place but managed by
+  no profile. `apply.sh`, `handover.sh`, `cub sveltos watch` and
+  `cub sveltos status` now count a release only if it holds units, and
+  `handover.sh` stops for a variant without one, whatever
+  `ACCEPT_DIFFERENCES` says.
+- The note on a gateway Secret that held a worker's credential says to
+  delete the old worker only with a `cub` that still has workers.
+- Recorded against ConfigHub: `handover.sh` named a cpu request set by
+  `kubectl edit`, with its manager, and stopped; with
+  `ACCEPT_DIFFERENCES=yes` the delivery profile put it back within a minute
+  ([the log](../examples/onboard/handover-fields-2026-12-08.log), #88).
+
 ## 0.16.0, 2026-12-08
 
 **A way back from the handover, and the name behind each difference.**

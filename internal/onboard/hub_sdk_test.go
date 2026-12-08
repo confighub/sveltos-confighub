@@ -52,7 +52,7 @@ func hubServer(t *testing.T) (*httptest.Server, *[]asked) {
 		case r.Method == "PATCH" && r.URL.Path == "/api/space/"+spaceID:
 			fmt.Fprintf(w, `{"SpaceID":%q,"Slug":"s"}`, spaceID)
 		case r.Method == "GET" && r.URL.Path == spaceReleases:
-			fmt.Fprintf(w, `[{"Release":{"ReleaseID":"88888888-8888-8888-8888-888888888888","ReleaseNum":1,"Published":true,"TargetID":%q,"ManifestDigest":"sha256:one","CreatedAt":"2026-09-28T09:00:00Z",`+
+			fmt.Fprintf(w, `[{"Release":{"ReleaseID":"88888888-8888-8888-8888-888888888888","ReleaseNum":1,"Published":true,"UnitCount":3,"TargetID":%q,"ManifestDigest":"sha256:one","CreatedAt":"2026-09-28T09:00:00Z",`+
 				`"LiveStatus":{"Reporter":"cub-sveltos","DataSource":"kyverno-prod-eu","Sync":"Synced","Health":"Healthy","Operation":"Succeeded","ReporterSync":"Provisioned","Message":"release 1 applied","ObservedAt":"2026-09-28T09:05:00+02:00"}}},`+
 				`{"Release":{"ReleaseID":%q,"ReleaseNum":2,"Published":true,"TargetID":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","ManifestDigest":"sha256:two","CreatedAt":"2026-09-28T10:00:00Z"}}]`, targetID, releaseID)
 		case r.Method == "PATCH" && r.URL.Path == spaceReleases+"/"+releaseID:
@@ -177,8 +177,8 @@ func TestSDKHubQueries(t *testing.T) {
 	if err != nil || fmt.Sprint(released) != "[sveltos-a sveltos-b]" {
 		t.Errorf("each Space with a published release, once, in order: %v %v", released, err)
 	}
-	if q := last(got); q.path != "/api/release" || q.where != "Published = true AND Space.Slug LIKE 'sveltos-%'" {
-		t.Errorf("published releases of the plan's Spaces, across the organization: %+v", q)
+	if q := last(got); q.path != "/api/release" || q.where != "Published = true AND UnitCount > 0 AND Space.Slug LIKE 'sveltos-%'" {
+		t.Errorf("published releases that hold units, of the plan's Spaces, across the organization: %+v", q)
 	}
 
 	n, err := h.AttestationCount(orderID)
@@ -211,12 +211,12 @@ func TestSDKHubLiveStatus(t *testing.T) {
 	if err != nil || len(releases) != 2 {
 		t.Fatalf("the Space's releases: %+v %v", releases, err)
 	}
-	if q := last(got); q.path != spaceReleases || q.selected != "ReleaseID,ReleaseNum,SpaceID,OrganizationID,Published,TargetID,ManifestDigest,CreatedAt,LiveStatus" {
+	if q := last(got); q.path != spaceReleases || q.selected != "ReleaseID,ReleaseNum,SpaceID,OrganizationID,Published,TargetID,ManifestDigest,CreatedAt,LiveStatus,UnitCount" {
 		t.Errorf("only the fields read are asked for, not each release's bundle: %+v", q)
 	}
 	want := LiveStatus{Reporter: "cub-sveltos", DataSource: "kyverno-prod-eu", Sync: "Synced", Health: "Healthy", Operation: "Succeeded",
 		ReporterSync: "Provisioned", Message: "release 1 applied", ObservedAt: "2026-09-28T07:05:00Z"}
-	if r := releases[0]; r.Num != 1 || !r.Published || r.Digest != "sha256:one" || r.CreatedAt.IsZero() || r.Live == nil || *r.Live != want {
+	if r := releases[0]; r.Num != 1 || !r.Published || r.Units != 3 || r.Digest != "sha256:one" || r.CreatedAt.IsZero() || r.Live == nil || *r.Live != want {
 		t.Errorf("a release with the reading it holds, its time in UTC: %+v %+v", r, r.Live)
 	}
 	if releases[1].Live != nil {

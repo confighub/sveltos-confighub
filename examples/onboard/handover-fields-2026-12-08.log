@@ -1,0 +1,149 @@
+# handover.sh against ConfigHub, on kind, 8 December 2026 (#88): a field
+# set by hand is named, with who set it, and stops the handover.
+#
+# ConfigHub was real: the org's server and cub, both v0.11.33, with Spaces
+# under the prefix p88. The fleet: examples/onboard/kind-fleet.mjs, Sveltos
+# v1.16.1, a management cluster and three workload clusters. A live profile,
+# podinfo, installed the podinfo chart (6.9.2, replicaCount 2) through Helm
+# on prod-eu and prod-us, which carry the label env=prod:
+#
+#   apiVersion: config.projectsveltos.io/v1beta1
+#   kind: ClusterProfile
+#   metadata: {name: podinfo}
+#   spec:
+#     clusterSelector: {matchLabels: {env: prod}}
+#     syncMode: Continuous
+#     helmCharts:
+#     - {repositoryURL: https://stefanprodan.github.io/podinfo, repositoryName: podinfo,
+#        chartName: podinfo/podinfo, chartVersion: 6.9.2, releaseName: podinfo,
+#        releaseNamespace: podinfo, helmChartAction: Install, values: "replicaCount: 2\n"}
+#
+# syncMode is Continuous, not ContinuousWithDriftDetection: with drift
+# detection the live profile itself puts a hand edit back before handover.sh
+# runs, and there is nothing left to name.
+#
+# The run: export the fleet (kubectl get clusterprofiles,sveltosclusters -A
+# -o yaml), cub sveltos apply, then apply.sh. kubectl edit sets the cpu
+# request of podinfo on prod-eu from 1m to 100m. handover.sh runs, and stops;
+# then again with ACCEPT_DIFFERENCES=yes. apply, and compare inside
+# handover.sh, are a build of the commit this log names (0.16.1-rc). Clusters
+# Sveltos reaches at kind's internal addresses are read through
+# CLUSTER_KUBECONFIGS. Facts were not collected for mgmt, whose SveltosCluster
+# address only works inside kind, nor for staging-eu, which no profile in
+# this plan reaches; onboarding goes on and says so.
+#
+# Three earlier attempts the same day each stopped short:
+# - apply.sh stopped at step 4 with "unknown flag: --target": cub v0.11.33 has
+#   no `cub unit create --target`. Fixed by giving the management Space its
+#   release Target.
+# - ConfigHub v0.11.33 gives a Space a release with no units as soon as it
+#   has a release Target. apply.sh took that for the variant's first release
+#   and released nothing, and handover.sh with ACCEPT_DIFFERENCES=yes handed
+#   over to delivery profiles that delivered nothing; the cpu stayed at 100m.
+#   Fixed by counting only releases that hold units; this log shows release 2
+#   holding the unit beside the empty release 1.
+# - The host stalled under load and the kind clusters stopped answering;
+#   apply.sh stopped at step 0 and handover.sh at its first read, changing
+#   nothing.
+#
+
+##### versions  [21:47:40]
+  Version:    v0.11.33
+apply from cub sveltos 0.16.1-rc (162767a723c6be4370a6edf0a60065011f25feee, 2026-12-08T21:47:24Z)
+compare, in handover.sh: the same build
+docker.io/projectsveltos/addon-controller:v1.16.1
+
+##### the live profile podinfo, as the fleet had it before ConfigHub  [21:47:40]
+podinfo: podinfo/podinfo 6.9.2, syncMode Continuous, clusters prod-eu prod-us
+
+##### plan and apply  [21:47:40]
+  MGMT_CONTEXT=<kubectl context of your management cluster> bash onboard/apply.sh
+
+Then hand the live profiles over, without reinstalling anything:
+  MGMT_CONTEXT=<same context> bash onboard/handover.sh
+and back again, should you need to, from what handover.sh saved:
+  MGMT_CONTEXT=<same context> bash onboard/rollback.sh
+
+##### apply.sh: ConfigHub Spaces, the rendered chart as units, a release per variant; the live profile is left for handover.sh  [21:47:51]
+== 0/6 Check before changing anything
+
+== 1/6 One named Target per cluster, in p88-targets
+mgmt/mgmt: not collected: could not collect: cub k8s collect --kubeconfig: Failed: failed to get server version: Get "https://10.96.0.1:443/version?timeout=32s": dial tcp 10.96.0.1:443: i/o timeout. If the cluster's API server is at an address only the management cluster reaches, put a kubeconfig that reaches it at <dir>/mgmt.kubeconfig and pass --kubeconfigs <dir>
+projectsveltos/prod-eu: facts stored on Target p88-targets/prod-eu
+projectsveltos/prod-us: facts stored on Target p88-targets/prod-us
+projectsveltos/staging-eu: not collected: no Target staging-eu in p88-targets
+Some clusters' facts were not collected; run cub sveltos facts again once they can be reached
+
+== 2/6 One component per profile: a base holding what its charts and policies render to, and a rollout workflow
+
+== 3/6 One variant per cluster, each holding what its base holds
+Created variant space p88-podinfo-prod-eu (ID: ab30c5e2-4146-40b9-948b-b77e938136d0)
+Created variant space p88-podinfo-prod-us (ID: 58c5abfa-43c4-4ee3-b545-5ff9bc6c0972)
+
+== 4/6 The management cluster's record: one delivery profile per variant
+
+== 5/6 Release each variant, stage by stage: promote, approve, publish
+
+== 6/6 Point Sveltos at ConfigHub (your management cluster)
+
+Done. Sveltos delivers each variant's release to its cluster within a minute, within seconds on v1.16.0 and later. Watch it with:
+  kubectl get clustersummaries -A
+The delivery profiles of podinfo wait for handover.sh, which steps your live profiles aside first, so no object has two profiles managing it.
+
+##### each variant's releases: ConfigHub made release 1, with no units, with the Space; apply.sh released the variant after it  [21:48:50]
+p88-podinfo-prod-eu release 2: 1 unit(s)
+p88-podinfo-prod-eu release 1: 0 unit(s)
+p88-podinfo-prod-us release 2: 1 unit(s)
+p88-podinfo-prod-us release 1: 0 unit(s)
+
+##### someone changes a field by hand on prod-eu: kubectl edit, cpu request 1m to 100m  [21:48:51]
+deployment.apps/podinfo edited
+requests now: {"cpu":"100m","memory":"16Mi"}
+manager manager (Apply)
+manager kube-controller-manager (Update)
+manager kubectl-edit (Update)
+
+##### handover.sh: compare --fields names the field and who set it, and stops  [21:48:51]
+== what was planned is what is live
+== each variant has a release for its delivery profile to deliver
+== what ConfigHub releases is what Helm installed
+prod-eu podinfo: ConfigHub releases what Helm installed, 2 objects the same
+  (Namespace podinfo is the release's Namespace, which Helm makes outside the manifest)
+prod-eu podinfo: the handover would change fields set on the cluster, which a dry run names with who set them:
+  - Deployment podinfo/podinfo: .spec.template.spec.containers[name="podinfo"].resources.requests.cpu is 100m, set by kubectl-edit, and would be 1m
+prod-us podinfo: ConfigHub releases what Helm installed, 2 objects the same
+  (Namespace podinfo is the release's Namespace, which Helm makes outside the manifest)
+handover.sh: what ConfigHub releases is not shown to be what Helm installed, or someone has set fields on the cluster since, as above, so the handover could change those clusters. Find out why first: a chart that branches on the cluster's Kubernetes version or APIs, or reads it with lookup, renders differently; a field set by hand, an operator or an autoscaler is put back by the delivery profile. To hand over anyway, and let the delivery profiles make any such changes: ACCEPT_DIFFERENCES=yes bash handover.sh
+exit status 1
+
+##### nothing was changed: the live profile is still there, no delivery profile  [21:48:55]
+clusterprofile.config.projectsveltos.io/podinfo
+prod-eu requests: {"cpu":"100m","memory":"16Mi"}
+
+##### handover.sh again, with ACCEPT_DIFFERENCES=yes  [21:48:55]
+== podinfo
+clusterprofile.config.projectsveltos.io/podinfo patched
+clusterprofile.config.projectsveltos.io "podinfo" deleted
+== the delivery profiles
+clusterprofile.config.projectsveltos.io/podinfo-prod-eu created
+clusterprofile.config.projectsveltos.io/podinfo-prod-us created
+healthcheck.lib.projectsveltos.io/p88-podinfo configured
+clusterhealthcheck.lib.projectsveltos.io/p88-podinfo unchanged
+Helm still records release podinfo on prod-eu, prod-us, though ConfigHub manages its objects now, so a helm uninstall there would remove them. Remove the record, which leaves the objects, on each of those clusters: kubectl -n podinfo delete secret -l owner=helm,name=podinfo
+
+Done. Each delivery profile reports Provisioned within a minute:
+  kubectl get clustersummaries -A
+To hand back to the live profiles saved in handover-state/, without reinstalling anything: bash rollback.sh
+exit status 0
+podinfo-prod-eu on prod-eu: Provisioned
+podinfo-prod-us on prod-us: Provisioned
+
+##### the delivery profile put the field back to what ConfigHub releases  [21:50:46]
+prod-eu requests: {"cpu":"1m","memory":"16Mi"}
+
+##### log  [21:50:46]
+2026-12-08T21:48:59Z clusterprofile podinfo: saved as handover-state/clusterprofile_podinfo.yaml
+2026-12-08T21:48:59Z podinfo: stopMatchingBehavior WithdrawPolicies, set to LeavePolicies
+2026-12-08T21:48:59Z podinfo: Sveltos has taken up LeavePolicies on 2 cluster(s), after 0s
+2026-12-08T21:49:19Z podinfo: deleted, leaving everything it deployed in place
+2026-12-08T21:49:19Z applied the delivery profiles in management/podinfo.yaml

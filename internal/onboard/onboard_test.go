@@ -1152,8 +1152,14 @@ case "$args" in
   *) echo "$args" >> "$LOG" ;;
 esac
 `
-	// cub sveltos compare, reading Helm's record on the cluster, stands in too.
-	cub := "#!/usr/bin/env bash\n[ \"$1 $2\" = \"sveltos compare\" ] || exit 1\necho \"${COMPARED:-a p: ConfigHub releases what Helm installed}\"\n[ -z \"$COMPARED\" ]\n"
+	// cub sveltos compare, reading Helm's record on the cluster, stands in
+	// too, and cub release list counts the releases that hold units.
+	cub := `#!/usr/bin/env bash
+if [ "$1 $2" = "release list" ]; then [ "$RELEASES" != unreadable ] || exit 1; echo "${RELEASES:-1}"; exit 0; fi
+[ "$1 $2" = "sveltos compare" ] || exit 1
+echo "${COMPARED:-a p: ConfigHub releases what Helm installed}"
+[ -z "$COMPARED" ]
+`
 	for name, text := range map[string]string{"kubectl": kubectl, "sleep": "#!/bin/sh\nexit 0\n", "cub": cub} {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte(text), 0o755); err != nil {
 			t.Fatal(err)
@@ -1168,25 +1174,31 @@ esac
 		name, profile, clusters, policies string
 		stops                             string
 		compared, accept                  string
+		releases                          string
 	}{
-		{"as exported", "u-1 3 WithdrawPolicies", both, "41", "", "", ""},
-		{"rendering other than Helm installed", "u-1 3 WithdrawPolicies", both, "41", "is not shown to be what Helm installed", "a p: ConfigHub releases something other than what Helm installed", ""},
-		{"differences accepted", "u-1 3 WithdrawPolicies", both, "41", "", "a p: ConfigHub releases something other than what Helm installed", "yes"},
-		{"a run that stopped after LeavePolicies", "u-1 4 LeavePolicies", both, "41", "", "", ""},
-		{"already handed over", "", both, "41", "", "", ""},
-		{"changed since the export", "u-1 4 WithdrawPolicies", both, "41", "p has changed since you exported it (generation 3, now 4)", "", ""},
-		{"deleted and made again", "u-2 1 WithdrawPolicies", both, "41", "p is not the profile you exported", "", ""},
-		{"reaching other clusters", "u-1 3 WithdrawPolicies", `SveltosCluster/projectsveltos/a\n`, "41", "p reaches SveltosCluster/projectsveltos/a now", "", ""},
-		{"policies edited", "u-1 3 WithdrawPolicies", both, "42", "ConfigMap default/policies has changed since you exported it", "", ""},
-		{"policies deleted", "u-1 3 WithdrawPolicies", both, "", "ConfigMap default/policies is gone", "", ""},
+		{"as exported", "u-1 3 WithdrawPolicies", both, "41", "", "", "", ""},
+		{"rendering other than Helm installed", "u-1 3 WithdrawPolicies", both, "41", "is not shown to be what Helm installed", "a p: ConfigHub releases something other than what Helm installed", "", ""},
+		{"differences accepted", "u-1 3 WithdrawPolicies", both, "41", "", "a p: ConfigHub releases something other than what Helm installed", "yes", ""},
+		{"a run that stopped after LeavePolicies", "u-1 4 LeavePolicies", both, "41", "", "", "", ""},
+		{"already handed over", "", both, "41", "", "", "", ""},
+		{"changed since the export", "u-1 4 WithdrawPolicies", both, "41", "p has changed since you exported it (generation 3, now 4)", "", "", ""},
+		{"deleted and made again", "u-2 1 WithdrawPolicies", both, "41", "p is not the profile you exported", "", "", ""},
+		{"reaching other clusters", "u-1 3 WithdrawPolicies", `SveltosCluster/projectsveltos/a\n`, "41", "p reaches SveltosCluster/projectsveltos/a now", "", "", ""},
+		{"policies edited", "u-1 3 WithdrawPolicies", both, "42", "ConfigMap default/policies has changed since you exported it", "", "", ""},
+		{"policies deleted", "u-1 3 WithdrawPolicies", both, "", "ConfigMap default/policies is gone", "", "", ""},
 		// A read that fails is not taken for a profile already gone.
-		{"the cluster cannot be read", "unreadable", both, "41", "kubectl get clusterprofile p failed, so the script stops here", "", ""},
+		{"the cluster cannot be read", "unreadable", both, "41", "kubectl get clusterprofile p failed, so the script stops here", "", "", ""},
+		// A variant whose only release holds no units, the one ConfigHub
+		// v0.11.33 makes with the Space, would get a delivery profile that
+		// delivers nothing: accepting differences does not pass over it.
+		{"a variant with no release that holds units", "u-1 3 WithdrawPolicies", both, "41", "has no release that holds its units", "", "yes", "0"},
+		{"releases that cannot be read", "u-1 3 WithdrawPolicies", both, "41", "could not read sveltos-p-a's releases", "", "yes", "unreadable"},
 	} {
 		log := filepath.Join(dir, c.name+".log")
 		before, _ := os.ReadFile(filepath.Join(dir, "handover-state", "handover.log"))
 		cmd := exec.Command("bash", script)
 		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log,
-			"PROFILE_NOW="+c.profile, "CLUSTERS_NOW="+c.clusters, "POLICIES_NOW="+c.policies, "COMPARED="+c.compared, "ACCEPT_DIFFERENCES="+c.accept, "SVELTOS=")
+			"PROFILE_NOW="+c.profile, "CLUSTERS_NOW="+c.clusters, "POLICIES_NOW="+c.policies, "COMPARED="+c.compared, "ACCEPT_DIFFERENCES="+c.accept, "SVELTOS=", "RELEASES="+c.releases)
 		out, err := cmd.CombinedOutput()
 		changed, _ := os.ReadFile(log)
 		if c.stops == "" {
@@ -1757,10 +1769,10 @@ func TestFirstReleaseFallsBackToABaseline(t *testing.T) {
 		t.Skip("needs bash")
 	}
 	script := ApplyScript(mustPlan(t, exampleDocs(t), exampleOpts))
-	start := strings.Index(script, "released() {")
+	start := strings.Index(script, "releases() {")
 	end := strings.Index(script, "\nbaseline() {")
 	if start < 0 || end < 0 || !strings.Contains(script, "\nrefused_first() {") {
-		t.Fatalf("apply.sh has no released(), refused_first() or baseline():\n%s", script)
+		t.Fatalf("apply.sh has no releases(), refused_first() or baseline():\n%s", script)
 	}
 	rest := script[end+1:]
 	stop := strings.Index(rest, "\n}\n")
