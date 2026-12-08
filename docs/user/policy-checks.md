@@ -78,7 +78,7 @@ which needs no engine at all, and the preview, which needs only Kubernetes.
   example](https://github.com/confighub/examples/tree/main/custom-workers/admission-webhook)
   is that bot for Kyverno and Gatekeeper. In the cluster, deploy it with the
   example's `deploy-bot.sh`, as its README shows: it runs the bot as a service
-  account that holds only Claim on its Channel. To try it from your laptop, as
+  account, which needs only Claim on its Channel. To try it from your laptop, as
   yourself:
 
   ```bash

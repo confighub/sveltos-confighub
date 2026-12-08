@@ -476,9 +476,10 @@ It checks with a validating function, or with the same sandbox and policies as
 cub sveltos impact. A function ConfigHub does not have built in, such as
 vet-kyverno-server, runs in a function bot that serves it on a Channel, named
 with --channel. With the sandbox, each object the policies match is submitted
-with a server-side dry run, in a namespace labelled with the variant's stage. The attestation then names the policy revisions it was judged
-by, so the change a preview showed is released under the policies it was
-previewed against.
+with a server-side dry run, in a namespace labelled with the variant's stage.
+The attestation then names the policy revisions it was judged by, so the
+change a preview showed is released under the policies it was previewed
+against.
 
 With --parity-with, it compares each variant with the variants of an earlier
 stage, field by field: what the order marks there, or what they last released.
@@ -520,7 +521,7 @@ stage by stage, which revisions were checked.
 				}
 			}
 			if sandboxCheck.Kubeconfig != "" || sandboxCheck.Context != "" || len(sandboxCheck.Policies) > 0 {
-				if len(args) > 0 {
+				if len(args) > 0 || co.Channel != "" {
 					return fmt.Errorf("check with a function or with the sandbox, not both")
 				}
 				sandboxCheck.Exec = onboard.RunWithInput

@@ -16,6 +16,14 @@ func TestCheckWorkerSaysChannel(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "removed workers") || !strings.Contains(err.Error(), "--channel <space>/<channel>") {
 		t.Fatalf("--worker should say workers are gone and name --channel: %v", err)
 	}
+	// --channel names where a function runs, so it cannot go with the sandbox.
+	sandbox := newRoot()
+	sandbox.SilenceUsage, sandbox.SilenceErrors = true, true
+	sandbox.SetArgs([]string{"check", "--change-order", "base/order", "--stage", "prod", "--channel", "policies/kyverno-checker", "--sandbox-kubeconfig", "s.kubeconfig", "--policy", "p.yaml"})
+	if err := sandbox.Execute(); err == nil || !strings.Contains(err.Error(), "not both") {
+		t.Errorf("--channel with the sandbox is refused: %v", err)
+	}
+
 	found := false
 	for _, c := range root.Commands() {
 		if c.Name() != "check" {
