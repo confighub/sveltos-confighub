@@ -83,7 +83,7 @@ Measured on ConfigHub (v0.6.5 where a log records the version) and on kind with 
 - **What to do:** delivery profiles set `continueOnError: true`. The Sveltos maintainers have made OCI delivery apply CRDs first, in v1.16.0, the release after v1.15.0; we have not measured it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
 
 **A new release reaches a cluster within the fetch interval.**
-- **What happens:** delivery profiles fetch every minute. A redeploy annotation, `profile.projectsveltos.io/redeploy`, came in v1.16.0, the release after v1.15.0; bumping it redelivered within about 10 seconds on the demo's fleet, and the delivery profiles do not use it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
+- **What happens:** delivery profiles fetch every minute. A redeploy annotation, `profile.projectsveltos.io/redeploy`, came in v1.16.0, the release after v1.15.0. The delivery profiles do not use it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
 
 **A health check that never passes leaves the profile `Provisioning`.**
 - **What happens:** `maxConsecutiveFailures` counts health checks from v1.16.0, the release after v1.15.0, the Sveltos maintainers say; we have not measured it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
