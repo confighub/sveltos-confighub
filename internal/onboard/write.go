@@ -103,7 +103,7 @@ func WriteApply(plan *Plan, dir string) (string, error) {
 	}
 	files = append(files, outFile{"apply.sh", []byte(ApplyScript(plan)), 0o755})
 	if plan.Live {
-		files = append(files, outFile{"handover.sh", []byte(HandoverScript(plan)), 0o755})
+		files = append(files, outFile{"handover.sh", []byte(HandoverScript(plan)), 0o755}, outFile{"rollback.sh", []byte(RollbackScript(plan)), 0o755})
 	}
 	for _, f := range files {
 		if err := write(f.rel, f.data, f.mode); err != nil {

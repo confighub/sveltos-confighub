@@ -241,7 +241,7 @@ Guide: https://github.com/confighub/sveltos-confighub/blob/main/docs/user/onboar
 			fmt.Fprint(w, onboard.RenderPlan(p, false))
 			fmt.Fprintf(w, "\nWrote %s and the files it reads. Read it, then run it:\n  MGMT_CONTEXT=<kubectl context of your management cluster> bash %s\n", shown, shown)
 			if p.Live {
-				fmt.Fprintf(w, "\nThen hand the live profiles over, without reinstalling anything:\n  MGMT_CONTEXT=<same context> bash %s\n", filepath.Join(filepath.Dir(shown), "handover.sh"))
+				fmt.Fprintf(w, "\nThen hand the live profiles over, without reinstalling anything:\n  MGMT_CONTEXT=<same context> bash %s\nand back again, should you need to, from what handover.sh saved:\n  MGMT_CONTEXT=<same context> bash %s\n", filepath.Join(filepath.Dir(shown), "handover.sh"), filepath.Join(filepath.Dir(shown), "rollback.sh"))
 			}
 			return nil
 		},
