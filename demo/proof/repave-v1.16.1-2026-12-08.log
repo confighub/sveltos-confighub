@@ -8,17 +8,24 @@
 # examples/onboard/handover-fields-2026-12-08.log left it.
 #
 # The repave: kind deleted the cluster and created it again with the same
-# name, empty, at the same in-network address (a new kube-system UID shows it
-# is new). The fleet script registered it again: a new token and CA in its
-# kubeconfig Secret. Then five minutes of watching, then the redeploy mark
-# (profile.projectsveltos.io/redeploy) set by hand on the delivery profile.
+# name, empty (a new kube-system UID shows it is new). The fleet script then
+# registered it again, as it registers every cluster: its kubeconfig Secret
+# was rewritten at 22:03:49 with a token the script makes in the new cluster
+# and the new cluster's CA, at the server address
+# https://ob-prod-us-control-plane:6443, the cluster's name, so the same
+# address as before. Then a loop looked for podinfo pods on prod-us every 15
+# seconds for five minutes, printing only if it found some; the state under
+# that heading is the state after the five minutes. Then the redeploy mark
+# (profile.projectsveltos.io/redeploy) was set by hand on the delivery
+# profile, and a loop looked every 5 seconds.
 #
 # What it shows: for five minutes Sveltos delivered nothing, and the
 # ClusterSummary still read Provisioned with its last apply from before the
-# rebuild. Five seconds after the mark, podinfo's pods were there. Its first
-# health check ran before they were available and failed; Sveltos tried again
-# and read Provisioned 71 seconds later. This is the stale record outage 3
-# describes, still in v1.16.1.
+# rebuild. Five seconds after the mark, podinfo's pods were there. The
+# summary's applied time, 22:09:02, is when Sveltos finished, after a health
+# check that ran before the pods were available and failed; at 22:10:13 it
+# read Provisioned. This is the stale record outage 3 describes, still in
+# v1.16.1.
 #
 
 ##### before  [22:03:02]
