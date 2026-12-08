@@ -1,0 +1,88 @@
+package onboard
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// TestFieldOwnersLive runs the --fields check against a real cluster: set
+// CUB_SVELTOS_LIVE_KUBECONFIG to a kubeconfig for a throwaway cluster (kind
+// will do). It installs two objects in a namespace of its own as Helm's field
+// manager, changes three fields by hand, dry-run applies the objects as
+// released, and expects exactly those fields, each with who set it. It
+// deletes the namespace when it ends.
+func TestFieldOwnersLive(t *testing.T) {
+	kubeconfig := os.Getenv("CUB_SVELTOS_LIVE_KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("set CUB_SVELTOS_LIVE_KUBECONFIG to a throwaway cluster's kubeconfig to run this")
+	}
+	const ns = "cub-sveltos-fields-test"
+	k := func(input string, args ...string) string {
+		t.Helper()
+		f, err := os.CreateTemp(t.TempDir(), "obj-*.yaml")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if input != "" {
+			f.WriteString(input)
+			args = append(args, "-f", f.Name())
+		}
+		f.Close()
+		out, err := RunCombined("kubectl", append([]string{"--kubeconfig", kubeconfig}, args...)...)
+		if err != nil {
+			t.Fatalf("kubectl %s: %v: %s", strings.Join(args, " "), err, out)
+		}
+		return string(out)
+	}
+	released := `apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+  labels: {app: web}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: web}}
+  template:
+    metadata: {labels: {app: web}}
+    spec:
+      containers:
+      - name: web
+        image: registry.k8s.io/pause:3.10
+        resources: {requests: {cpu: "0.1", memory: 32Mi}}
+        env: [{name: MODE, value: quiet}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: settings
+data: {a: "1"}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: untouched
+data: {b: "2"}
+`
+	k("", "create", "namespace", ns)
+	t.Cleanup(func() { RunCombined("kubectl", "--kubeconfig", kubeconfig, "delete", "namespace", ns, "--wait=false") })
+	k(released, "apply", "--server-side", "--field-manager=helm", "-n", ns)
+	k("", "-n", ns, "scale", "deployment", "web", "--replicas=3")
+	k("", "-n", ns, "set", "env", "deployment/web", "MODE=loud")
+	k("", "-n", ns, "patch", "configmap", "settings", "--type", "merge", "-p", `{"data":{"a":"2"}}`, "--field-manager=kubectl-edit")
+
+	owned, unchecked, err := fieldOwners(RunCombined, kubeconfig, []byte(released), ns)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"Deployment web: .spec.replicas, set by kubectl (scale)",
+		`Deployment web: .spec.template.spec.containers[name="web"].env[name="MODE"].value, set by kubectl-set`,
+		"ConfigMap settings: .data.a, set by kubectl-edit",
+	}
+	if strings.Join(owned, "\n") != strings.Join(want, "\n") || len(unchecked) != 0 {
+		// The cpu request, "0.1" as released and "100m" as the server
+		// stores it, is the same value, so it is not among them.
+		t.Errorf("got %q and unchecked %q, want %q", owned, unchecked, want)
+	}
+}

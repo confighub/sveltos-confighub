@@ -746,10 +746,12 @@ func HandoverScript(plan *Plan) string {
 		`}`,
 		"# compare <cluster> <release> <space> <unit>: what ConfigHub released for the",
 		"# variant is what Helm installed on its cluster. cub sveltos reads Helm's record",
-		"# there through the cluster's kubeconfig Secret, as Sveltos reaches it.",
+		"# there through the cluster's kubeconfig Secret, as Sveltos reaches it, and",
+		"# dry-run applies each released object there, naming who set any field the",
+		"# handover would change since Helm installed it.",
 		"# CLUSTER_KUBECONFIGS, if set, is a directory of <cluster>.kubeconfig files for",
 		"# clusters Sveltos reaches at an address only the management cluster can.",
-		`compare() { ${SVELTOS:-cub sveltos} compare ${MGMT_CONTEXT:+--kube-context "$MGMT_CONTEXT"} ${CLUSTER_KUBECONFIGS:+--kubeconfig-dir "$CLUSTER_KUBECONFIGS"} --cluster "$1" --release "$2" --space "$3" --unit "$4" || differs=1; }`,
+		`compare() { ${SVELTOS:-cub sveltos} compare ${MGMT_CONTEXT:+--kube-context "$MGMT_CONTEXT"} ${CLUSTER_KUBECONFIGS:+--kubeconfig-dir "$CLUSTER_KUBECONFIGS"} --cluster "$1" --release "$2" --space "$3" --unit "$4" --fields || differs=1; }`,
 		`differs=`,
 		fmt.Sprintf(`k get secret -n %s %s >/dev/null 2>&1 || fail "the gateway Secret is missing: run apply.sh first"`, secretNamespace, gatewaySecretName(plan.TargetsSpace)),
 	}
@@ -809,7 +811,7 @@ func HandoverScript(plan *Plan) string {
 	if len(compares) > 0 {
 		L = append(L, "", "echo "+q("== what ConfigHub releases is what Helm installed"))
 		L = append(L, compares...)
-		L = append(L, `[ -z "$differs" ] || [ "${ACCEPT_DIFFERENCES:-}" = yes ] || fail "what ConfigHub releases is not shown to be what Helm installed, as above, so the handover could change those clusters. Find out why first: a chart that branches on the cluster's Kubernetes version or APIs, or reads it with lookup, renders differently. To hand over anyway, and let the delivery profiles make any such changes: ACCEPT_DIFFERENCES=yes bash handover.sh"`)
+		L = append(L, `[ -z "$differs" ] || [ "${ACCEPT_DIFFERENCES:-}" = yes ] || fail "what ConfigHub releases is not shown to be what Helm installed, or someone has set fields on the cluster since, as above, so the handover could change those clusters. Find out why first: a chart that branches on the cluster's Kubernetes version or APIs, or reads it with lookup, renders differently; a field set by hand, an operator or an autoscaler is put back by the delivery profile. To hand over anyway, and let the delivery profiles make any such changes: ACCEPT_DIFFERENCES=yes bash handover.sh"`)
 	}
 	type handover struct{ member Member }
 	var pending []handover

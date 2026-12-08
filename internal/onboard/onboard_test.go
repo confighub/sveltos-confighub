@@ -1334,6 +1334,145 @@ func TestCompareLive(t *testing.T) {
 	if err != nil || !strings.Contains(r.Skipped, "pull mode") {
 		t.Errorf("a cluster in pull mode cannot be read from the management cluster: %+v %v", r, err)
 	}
+
+	// --fields dry-run applies each released object on the cluster, as its
+	// own field manager, in the release's namespace when the object names
+	// none, and names each conflict's field and manager. It reads the object
+	// as it is and as a forced apply would leave it, and drops a field that
+	// would come out the same.
+	twoObjects := "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: p\nspec:\n  replicas: 2\n---\napiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: c\n  namespace: other\ndata:\n  a: \"1\"\n"
+	deployment := func(replicas int, mode string) []byte {
+		return []byte(fmt.Sprintf(`{"kind":"Deployment","spec":{"replicas":%d,"template":{"spec":{"containers":[{"name":"web","env":[{"name":"MODE","value":%q}]}]}}}}`, replicas, mode))
+	}
+	var applied []string
+	live, forced := deployment(3, "loud"), deployment(2, "quiet")
+	fields := check
+	fields.Fields = true
+	fields.Apply = func(name string, args ...string) ([]byte, error) {
+		all := name + " " + strings.Join(args, " ")
+		applied = append(applied, all)
+		// The Deployment names no namespace, so it gets the release's; the
+		// ConfigMap names its own, so it gets no -n.
+		deploy := strings.HasSuffix(all, " -n p")
+		if !deploy && strings.Contains(all, " -n ") {
+			t.Errorf("the release's namespace only for an object without one: %s", all)
+		}
+		switch {
+		case strings.Contains(all, " get -o json -f "):
+			if live == nil {
+				return []byte("error: the server could not find the requested resource\n"), errors.New("exit status 1")
+			}
+			return live, nil
+		case strings.Contains(all, " apply --server-side --dry-run=server --field-manager=cub-sveltos-compare --force-conflicts -o json -f "):
+			return append([]byte("Warning: a warning kubectl printed first\n"), forced...), nil
+		case !strings.Contains(all, " apply --server-side --dry-run=server --field-manager=cub-sveltos-compare -f "):
+			t.Errorf("a server-side dry run, as cub-sveltos-compare: %s", all)
+		case deploy:
+			return []byte(scaleConflicts), errors.New("exit status 1")
+		}
+		return []byte("configmap/c serverside-applied (server dry run)\n"), nil
+	}
+	r, err = CompareLive(world(false, one, twoObjects), hub, fields)
+	if err != nil || len(applied) != 4 || len(r.Owned) != 2 || len(r.Unchecked) != 0 ||
+		r.Owned[0] != "Deployment p: .spec.replicas, set by kubectl (scale)" ||
+		r.Owned[1] != `Deployment p: .spec.template.spec.containers[name="web"].env[name="MODE"].value, set by kubectl-set` {
+		t.Errorf("each conflicting field is named with who set it: %q %q %v (%d calls)", r.Owned, r.Unchecked, err, len(applied))
+	}
+	// A conflict on a value the apply would leave as it is, such as a cpu
+	// request written "0.1" that the cluster keeps as "100m", is dropped.
+	applied, forced = nil, deployment(2, "loud")
+	r, err = CompareLive(world(false, one, twoObjects), hub, fields)
+	if err != nil || len(r.Owned) != 1 || r.Owned[0] != "Deployment p: .spec.replicas, set by kubectl (scale)" {
+		t.Errorf("a field the apply leaves as it is is not named: %q %v", r.Owned, err)
+	}
+	// If the object cannot be read, every conflict stands.
+	applied, live = nil, nil
+	r, err = CompareLive(world(false, one, twoObjects), hub, fields)
+	if err != nil || len(r.Owned) != 2 {
+		t.Errorf("an object that cannot be read keeps its conflicts: %q %v", r.Owned, err)
+	}
+	// A refusal that is not a conflict leaves the object unchecked, with why.
+	fields.Apply = func(string, ...string) ([]byte, error) {
+		return []byte("Error from server (BadRequest): admission webhook \"validate.kyverno.svc\" denied the request: no\n"), errors.New("exit status 1")
+	}
+	r, err = CompareLive(world(false, one, twoObjects), hub, fields)
+	if err != nil || len(r.Owned) != 0 || len(r.Unchecked) != 2 || !strings.HasPrefix(r.Unchecked[0], "Deployment p: Error from server (BadRequest): admission webhook") {
+		t.Errorf("an object the cluster refuses is unchecked: %q %q %v", r.Owned, r.Unchecked, err)
+	}
+	// Without --fields, nothing is applied.
+	applied = nil
+	r, err = CompareLive(world(false, one, twoObjects), hub, check)
+	if err != nil || len(applied) != 0 || r.Owned != nil {
+		t.Errorf("without --fields there is no dry run: %v %v", applied, err)
+	}
+}
+
+// What kubectl printed, on kind with Kubernetes v1.35, for a Deployment
+// scaled and given another env value by hand, and a ConfigMap edited by hand,
+// each applied again as it was.
+const scaleConflicts = `error: Apply failed with 2 conflicts: conflicts with "kubectl" with subresource "scale" using apps/v1:
+- .spec.replicas
+conflicts with "kubectl-set" using apps/v1:
+- .spec.template.spec.containers[name="web"].env[name="MODE"].value
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+* If you intend to manage all of these fields, please re-run the apply
+  command with the ` + "`--force-conflicts`" + ` flag.
+`
+
+const editConflict = `error: Apply failed with 1 conflict: conflict with "kubectl-edit" using v1: .data.a
+Please review the fields above--they currently have other managers. Here
+are the ways you can resolve this warning:
+`
+
+func TestFieldValue(t *testing.T) {
+	var obj any
+	if err := json.Unmarshal([]byte(`{
+		"metadata": {"labels": {"app": "a", "app.kubernetes.io/name": "web"}},
+		"spec": {
+			"finalizers": ["one", "two"],
+			"ports": [{"containerPort": 80, "protocol": "UDP", "name": "u"}, {"containerPort": 80, "protocol": "TCP", "name": "t"}],
+			"containers": [{"name": "a]b", "args": ["x", "y"]}]
+		}}`), &obj); err != nil {
+		t.Fatal(err)
+	}
+	for path, want := range map[string]any{
+		".metadata.labels.app":                               "a",
+		".metadata.labels.app.kubernetes.io/name":            "web",
+		`.spec.finalizers[="two"]`:                           "two",
+		`.spec.ports[containerPort=80,protocol="TCP"].name`:  "t",
+		`.spec.containers[name="a]b"].args[1]`:               "y",
+		`.spec.ports[containerPort=80,protocol="SCTP"].name`: nil,
+		".spec.missing":                                      nil,
+		`.spec.containers[name="a]b"].args[2]`:               nil,
+	} {
+		got, ok := fieldValue(obj, path)
+		if want == nil {
+			if ok {
+				t.Errorf("%s: want nothing, got %v", path, got)
+			}
+		} else if !ok || got != want {
+			t.Errorf("%s: got %v (%v), want %v", path, got, ok, want)
+		}
+	}
+}
+
+func TestApplyConflicts(t *testing.T) {
+	got := applyConflicts(scaleConflicts)
+	if len(got) != 2 || got[0] != (conflict{"kubectl (scale)", ".spec.replicas"}) ||
+		got[1] != (conflict{"kubectl-set", `.spec.template.spec.containers[name="web"].env[name="MODE"].value`}) {
+		t.Errorf("two managers, one field each: %+v", got)
+	}
+	if got := applyConflicts(editConflict); len(got) != 1 || got[0] != (conflict{"kubectl-edit", ".data.a"}) {
+		t.Errorf("one conflict on the manager's line: %+v", got)
+	}
+	two := "error: Apply failed with 2 conflicts: conflicts with \"manager\" using apps/v1:\n- .spec.replicas\n- .spec.paused\n"
+	if got := applyConflicts(two); len(got) != 2 || got[1] != (conflict{"manager", ".spec.paused"}) {
+		t.Errorf("two fields under one manager: %+v", got)
+	}
+	if got := applyConflicts("deployment.apps/p serverside-applied (server dry run)\n"); len(got) != 0 {
+		t.Errorf("no conflicts in a clean apply: %+v", got)
+	}
 }
 
 // ConfigHub #5794: a change order over freshly cloned variants counts them as

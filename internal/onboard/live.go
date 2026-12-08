@@ -1,16 +1,22 @@
 package onboard
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/confighub/sveltos-confighub/chartrender"
+	"gopkg.in/yaml.v3"
 )
 
 // Runner runs a command and returns what it printed; tests stand in for
@@ -33,6 +39,13 @@ func Run(name string, args ...string) ([]byte, error) {
 	return out, nil
 }
 
+// RunCombined runs a command and returns everything it printed, standard
+// output and error together, with its error: a server-side apply names its
+// conflicts over several lines, which Run keeps only the last of.
+func RunCombined(name string, args ...string) ([]byte, error) {
+	return exec.Command(name, args...).CombinedOutput()
+}
+
 // LiveCheck names one chart on one cluster: the Helm release a live profile
 // installed there, and the variant unit whose releases replace it.
 type LiveCheck struct {
@@ -46,6 +59,12 @@ type LiveCheck struct {
 	ClusterKind, ClusterNamespace, Cluster string
 	ReleaseNamespace, Release              string
 	Space, Unit                            string
+	// Fields, when set, also dry-run applies each released object on the
+	// cluster, and names who set each field the handover would change.
+	Fields bool
+	// Apply runs the dry-run applies and returns all they print; nil for
+	// RunCombined.
+	Apply Runner
 }
 
 // LiveResult is what the check found: a comparison, or why there was nothing
@@ -53,6 +72,12 @@ type LiveCheck struct {
 type LiveResult struct {
 	Comparison chartrender.Comparison
 	Skipped    string
+	// Owned, with Fields, are the fields on the cluster that the handover
+	// would change, each with who set them there.
+	Owned []string
+	// Unchecked, with Fields, are the objects the cluster refused to dry-run
+	// apply, and why.
+	Unchecked []string
 }
 
 // CompareLive compares what ConfigHub last released for a variant's unit with
@@ -85,7 +110,284 @@ func CompareLive(run Runner, hub Hub, c LiveCheck) (LiveResult, error) {
 	if err != nil {
 		return LiveResult{}, fmt.Errorf("reading Helm's record on the cluster: %w. If the cluster's API server is at an address only the management cluster reaches, put a kubeconfig that reaches it at <dir>/%s.kubeconfig and set CLUSTER_KUBECONFIGS=<dir>", err, c.Cluster)
 	}
-	return compareRelease(hub, c, out)
+	r, stored, err := compareRelease(hub, c, out)
+	if err != nil || r.Skipped != "" || !c.Fields {
+		return r, err
+	}
+	apply := c.Apply
+	if apply == nil {
+		apply = RunCombined
+	}
+	r.Owned, r.Unchecked, err = fieldOwners(apply, path, stored, c.ReleaseNamespace)
+	return r, err
+}
+
+// compareManager is the field manager the dry-run applies use. It owns
+// nothing on any cluster, so every field the release would change and someone
+// else set is a conflict, which the API server names with its manager.
+const compareManager = "cub-sveltos-compare"
+
+// fieldOwners dry-run applies each released object on the cluster, server
+// side, as compareManager, and returns each field the apply would change,
+// with who set it there. The server compares values after its own defaulting
+// and normalising, so a field the release states as the cluster holds it is
+// not a conflict, and nor is one the release does not state. An object the
+// server refuses for another reason is unchecked, with the reason.
+func fieldOwners(apply Runner, kubeconfig string, stored []byte, releaseNamespace string) (owned, unchecked []string, err error) {
+	dec := yaml.NewDecoder(bytes.NewReader(stored))
+	for {
+		var v map[string]any
+		if err := dec.Decode(&v); errors.Is(err, io.EOF) {
+			return owned, unchecked, nil
+		} else if err != nil {
+			return nil, nil, err
+		}
+		meta, _ := v["metadata"].(map[string]any)
+		kind, _ := v["kind"].(string)
+		name, _ := meta["name"].(string)
+		if kind == "" || name == "" {
+			continue
+		}
+		namespace, _ := meta["namespace"].(string)
+		label := kind + " " + name
+		if namespace != "" {
+			label = kind + " " + namespace + "/" + name
+		}
+		doc, err := yaml.Marshal(v)
+		if err != nil {
+			return nil, nil, err
+		}
+		f, err := os.CreateTemp("", "released-object-*.yaml")
+		if err != nil {
+			return nil, nil, err
+		}
+		_, err = f.Write(doc)
+		if cerr := f.Close(); err == nil {
+			err = cerr
+		}
+		if err != nil {
+			os.Remove(f.Name())
+			return nil, nil, err
+		}
+		kubectl := func(args ...string) ([]byte, error) {
+			args = append([]string{"--kubeconfig", kubeconfig}, args...)
+			args = append(args, "-f", f.Name())
+			if namespace == "" {
+				// Helm installed it in the release's namespace; kubectl
+				// leaves a cluster-scoped object's namespace alone.
+				args = append(args, "-n", releaseNamespace)
+			}
+			return apply("kubectl", args...)
+		}
+		dryRun := []string{"apply", "--server-side", "--dry-run=server", "--field-manager=" + compareManager}
+		out, runErr := kubectl(dryRun...)
+		var conflicts []conflict
+		if runErr != nil {
+			conflicts = applyConflicts(string(out))
+		}
+		refused := runErr != nil && len(conflicts) == 0
+		if len(conflicts) > 0 {
+			conflicts = changedFields(kubectl, dryRun, conflicts)
+		}
+		os.Remove(f.Name())
+		if refused {
+			if len(out) == 0 {
+				return nil, nil, fmt.Errorf("dry-run applying %s: %w", label, runErr)
+			}
+			unchecked = append(unchecked, label+": "+firstLine(string(out)))
+			continue
+		}
+		for _, c := range conflicts {
+			owned = append(owned, fmt.Sprintf("%s: %s, set by %s", label, c.path, c.manager))
+		}
+	}
+}
+
+// changedFields keeps the conflicts on fields the apply would change. The
+// server reports a conflict whenever the released value is written
+// differently from the stored one, so a cpu request of "0.1", which the
+// cluster keeps as "100m", conflicts with whoever set it. It drops those:
+// it dry-runs the apply again, forcing the conflicts, and drops each field
+// that comes out as the cluster holds it now. If either object cannot be
+// read, it keeps them all.
+func changedFields(kubectl func(...string) ([]byte, error), dryRun []string, conflicts []conflict) []conflict {
+	live, err := kubectl("get", "-o", "json")
+	if err != nil {
+		return conflicts
+	}
+	forced, err := kubectl(append(dryRun, "--force-conflicts", "-o", "json")...)
+	if err != nil {
+		return conflicts
+	}
+	var before, after any
+	if decodeObject(live, &before) != nil || decodeObject(forced, &after) != nil {
+		return conflicts
+	}
+	var changed []conflict
+	for _, c := range conflicts {
+		was, ok1 := fieldValue(before, c.path)
+		would, ok2 := fieldValue(after, c.path)
+		if ok1 && ok2 && reflect.DeepEqual(was, would) {
+			continue
+		}
+		changed = append(changed, c)
+	}
+	return changed
+}
+
+// decodeObject decodes the JSON object kubectl printed, past any warning
+// printed before it.
+func decodeObject(out []byte, v any) error {
+	i := bytes.IndexByte(out, '{')
+	if i < 0 {
+		return errors.New("no object")
+	}
+	return json.NewDecoder(bytes.NewReader(out[i:])).Decode(v)
+}
+
+// fieldValue finds the value at a field path as the server names it, such as
+// .spec.template.spec.containers[name="web"].env[name="MODE"].value, in an
+// object decoded from JSON. A map key may hold dots itself (a label such as
+// app.kubernetes.io/name), so it tries each key the path could go on with.
+func fieldValue(v any, path string) (any, bool) {
+	if path == "" {
+		return v, true
+	}
+	switch path[0] {
+	case '.':
+		m, ok := v.(map[string]any)
+		if !ok {
+			return nil, false
+		}
+		rest := path[1:]
+		for k, child := range m {
+			after, found := strings.CutPrefix(rest, k)
+			if !found || (after != "" && after[0] != '.' && after[0] != '[') {
+				continue
+			}
+			if got, ok := fieldValue(child, after); ok {
+				return got, true
+			}
+		}
+		return nil, false
+	case '[':
+		end := selectorEnd(path)
+		list, ok := v.([]any)
+		if end < 0 || !ok {
+			return nil, false
+		}
+		sel, rest := path[1:end], path[end+1:]
+		if i, err := strconv.Atoi(sel); err == nil {
+			if i < 0 || i >= len(list) {
+				return nil, false
+			}
+			return fieldValue(list[i], rest)
+		}
+		for _, item := range list {
+			if matchesSelector(item, sel) {
+				return fieldValue(item, rest)
+			}
+		}
+	}
+	return nil, false
+}
+
+// selectorEnd finds the "]" that closes the selector path starts with,
+// skipping any in a quoted value.
+func selectorEnd(path string) int {
+	quoted := false
+	for i := 1; i < len(path); i++ {
+		switch {
+		case quoted && path[i] == '\\':
+			i++
+		case path[i] == '"':
+			quoted = !quoted
+		case !quoted && path[i] == ']':
+			return i
+		}
+	}
+	return -1
+}
+
+// matchesSelector reports whether a list item is the one a selector names:
+// ="value" for an item of a set, or name="web",port=80 for the item whose
+// keys hold those values.
+func matchesSelector(item any, sel string) bool {
+	if value, ok := strings.CutPrefix(sel, "="); ok {
+		var want any
+		return json.Unmarshal([]byte(value), &want) == nil && reflect.DeepEqual(item, want)
+	}
+	m, ok := item.(map[string]any)
+	if !ok {
+		return false
+	}
+	for sel != "" {
+		key, rest, ok := strings.Cut(sel, "=")
+		if !ok {
+			return false
+		}
+		// The value runs to the next comma outside quotes.
+		end, quoted := len(rest), false
+		for i := 0; i < len(rest); i++ {
+			if rest[i] == '\\' && quoted {
+				i++
+			} else if rest[i] == '"' {
+				quoted = !quoted
+			} else if rest[i] == ',' && !quoted {
+				end = i
+				break
+			}
+		}
+		var want any
+		if json.Unmarshal([]byte(rest[:end]), &want) != nil || !reflect.DeepEqual(m[key], want) {
+			return false
+		}
+		sel = strings.TrimPrefix(rest[end:], ",")
+	}
+	return true
+}
+
+type conflict struct{ manager, path string }
+
+// A conflict's manager line, as kubectl prints it: conflict with "kubectl-edit"
+// using v1: .data.a, or conflicts with "kubectl" with subresource "scale" using
+// apps/v1:, followed by one "- <path>" line per field.
+var conflictLine = regexp.MustCompile(`conflicts? with "([^"]+)"(?: with subresource "([^"]+)")?(?: using [^:\s]+)?:\s*(\.\S.*)?$`)
+
+// applyConflicts reads the fields a server-side apply conflicts on, and their
+// managers, from what kubectl printed.
+func applyConflicts(out string) []conflict {
+	var found []conflict
+	manager := ""
+	for _, l := range strings.Split(out, "\n") {
+		l = strings.TrimSpace(l)
+		if m := conflictLine.FindStringSubmatch(l); m != nil {
+			manager = m[1]
+			if m[2] != "" {
+				manager += " (" + m[2] + ")"
+			}
+			if m[3] != "" {
+				found = append(found, conflict{manager, strings.TrimSpace(m[3])})
+			}
+			continue
+		}
+		if manager != "" && strings.HasPrefix(l, "- .") {
+			found = append(found, conflict{manager, strings.TrimPrefix(l, "- ")})
+			continue
+		}
+		if strings.HasPrefix(l, "Please review") {
+			break
+		}
+	}
+	return found
+}
+
+func firstLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.IndexByte(s, '\n'); i >= 0 {
+		s = s[:i]
+	}
+	return strings.TrimPrefix(s, "error: ")
 }
 
 func fileExists(p string) bool {
@@ -163,37 +465,37 @@ func sveltosKubeconfig(kubectl func(...string) ([]byte, error), c LiveCheck) (st
 
 // compareRelease compares Helm's deployed record of the release with what
 // ConfigHub last released for the variant's unit.
-func compareRelease(hub Hub, c LiveCheck, out []byte) (LiveResult, error) {
+func compareRelease(hub Hub, c LiveCheck, out []byte) (LiveResult, []byte, error) {
 	var releases struct {
 		Items []struct {
 			Data map[string]string `json:"data"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(out, &releases); err != nil {
-		return LiveResult{}, err
+		return LiveResult{}, nil, err
 	}
 	if len(releases.Items) == 0 {
-		return LiveResult{Skipped: "Helm has no deployed record of the release there: it was handed over already, or Helm did not install it"}, nil
+		return LiveResult{Skipped: "Helm has no deployed record of the release there: it was handed over already, or Helm did not install it"}, nil, nil
 	}
 	manifest, err := chartrender.ReleaseManifest(releases.Items[0].Data["release"])
 	if err != nil {
-		return LiveResult{}, err
+		return LiveResult{}, nil, err
 	}
 
 	unit, err := hub.Unit(c.Space, c.Unit)
 	if err != nil {
-		return LiveResult{}, err
+		return LiveResult{}, nil, err
 	}
 	if unit.Released == 0 {
-		return LiveResult{}, errors.New(c.Space + "/" + c.Unit + " has not been released yet: run apply.sh first")
+		return LiveResult{}, nil, errors.New(c.Space + "/" + c.Unit + " has not been released yet: run apply.sh first")
 	}
 	stored, err := hub.RevisionData(c.Space, c.Unit, unit.Released)
 	if err != nil {
-		return LiveResult{}, err
+		return LiveResult{}, nil, err
 	}
 	cmp, err := chartrender.Compare([]byte(manifest), stored, c.ReleaseNamespace)
 	if err != nil {
-		return LiveResult{}, err
+		return LiveResult{}, nil, err
 	}
-	return LiveResult{Comparison: cmp}, nil
+	return LiveResult{Comparison: cmp}, stored, nil
 }
