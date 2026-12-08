@@ -27,6 +27,11 @@ const (
 	// MinimumSveltos is the first release whose addon controller reads the
 	// gzipped layers the ConfigHub gateway serves.
 	MinimumSveltos = "v1.14.0"
+	// AdvisedSveltos is the first release with the addon controller's fix for
+	// GHSA-p45x-hwmp-fvrj: before it, a namespaced Profile could read
+	// ConfigMaps and Secrets in other namespaces. ClusterProfiles, which apply
+	// writes, are not affected, so apply.sh notes an older one and goes on.
+	AdvisedSveltos = "v1.16.1"
 	// MinimumCub is the first cub that issues service-account tokens with no
 	// expiry (cub serviceaccount token create), which apply.sh gives Sveltos.
 	// The gateway taking them as username token was measured on ConfigHub v0.9.5.

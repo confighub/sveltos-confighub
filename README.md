@@ -454,8 +454,8 @@ That's what makes a change an assistant prepared safe to accept.
 ## Try it on your laptop
 
 Each example builds its own [kind](https://kind.sigs.k8s.io) clusters,
-installs stock Sveltos v1.15.0, and runs the whole story against your
-ConfigHub organization. Each has a recorded log of a real run.
+installs Sveltos v1.16.1, and runs the whole story against your ConfigHub
+organization. Each has a recorded log of a real run, made on Sveltos v1.15.0.
 
 | Example | What it shows |
 | --- | --- |

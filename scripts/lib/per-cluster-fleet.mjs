@@ -269,6 +269,23 @@ export function sveltosAgentPreloaded(version) {
   return Boolean(sveltosAgentDigests[version]);
 }
 
+// A manifest with the addon controller at another image. Sveltos v1.16.1 is
+// v1.16.0 with a new addon controller, a security fix (GHSA-p45x-hwmp-fvrj, for
+// namespaced Profiles): its Helm chart moves that image, in the controller and
+// its init container, and nothing else, not even --version. The sveltos
+// repository has no v1.16.1 manifest, so a fleet on v1.16.1 applies v1.16.0's
+// with this swap, as the chart does.
+export function withAddonController(manifest, version, addonControllerImage) {
+  const pinned = `docker.io/projectsveltos/addon-controller:${version}`;
+  const lines = String(manifest).split("\n");
+  const swapped = lines.map((line) =>
+    (/^[ \t]*image:[ \t]*/.test(line) && line.trim() === `image: ${pinned}` ? line.replace(pinned, addonControllerImage) : line));
+  const count = swapped.filter((line, i) => line !== lines[i]).length;
+  check(count > 0, `the Sveltos ${version} manifest has no image line for ${pinned}`);
+  check(!swapped.some((line) => line.includes(pinned)), `the Sveltos ${version} manifest names ${pinned} outside an image line`);
+  return swapped.join("\n");
+}
+
 // The image lines of a manifest, each image once, in the order they appear.
 export function manifestImages(text) {
   const images = [
