@@ -1,0 +1,51 @@
+# Does Sveltos v1.16.1 deliver again to a cluster rebuilt from nothing?
+# Measured on kind, 8 December 2026, for outage 3 (demo/scenarios/03-repave.md).
+#
+# The fleet: examples/onboard/kind-fleet.mjs, Sveltos v1.16.1 (addon-controller
+# docker.io/projectsveltos/addon-controller:v1.16.1). prod-us ran podinfo from
+# a ConfigHub delivery profile, podinfo-prod-us (syncMode Continuous,
+# continueOnError true), fetching its variant's release from ConfigHub, as
+# examples/onboard/handover-fields-2026-12-08.log left it.
+#
+# The repave: kind deleted the cluster and created it again with the same
+# name, empty, at the same in-network address (a new kube-system UID shows it
+# is new). The fleet script registered it again: a new token and CA in its
+# kubeconfig Secret. Then five minutes of watching, then the redeploy mark
+# (profile.projectsveltos.io/redeploy) set by hand on the delivery profile.
+#
+# What it shows: for five minutes Sveltos delivered nothing, and the
+# ClusterSummary still read Provisioned with its last apply from before the
+# rebuild. Five seconds after the mark, podinfo's pods were there. Its first
+# health check ran before they were available and failed; Sveltos tried again
+# and read Provisioned 71 seconds later. This is the stale record outage 3
+# describes, still in v1.16.1.
+#
+
+##### before  [22:03:02]
+summary podinfo-prod-us-sveltos-prod-us: Provisioned, applied 2026-12-08T21:57:55Z, failures , 
+prod-us: namespace/podinfo, pods 2, kube-system uid a7279ee2-87b9-444b-8a2f-5f48fd097b5e
+SveltosCluster prod-us: ready true, Healthy
+
+##### repave prod-us: the kind cluster deleted and created again, empty  [22:03:03]
+Deleted nodes: ["ob-prod-us-control-plane"]
+
+##### registered again: new address credentials in its kubeconfig Secret (the fleet script)  [22:03:28]
+[22:03:49] registering prod-eu
+[22:03:49] registering prod-us
+[22:03:49] fleet ready; kubeconfigs in $ONBOARD_DIR
+SveltosCluster prod-us: ready true, Healthy
+summary podinfo-prod-us-sveltos-prod-us: Provisioned, applied 2026-12-08T21:57:55Z, failures , 
+prod-us: no podinfo namespace, pods 0, kube-system uid 7636242a-7814-438b-b966-4f3955c47014
+
+##### five minutes: does Sveltos deliver to it again?  [22:03:49]
+summary podinfo-prod-us-sveltos-prod-us: Provisioned, applied 2026-12-08T21:57:55Z, failures , 
+prod-us: no podinfo namespace, pods 0, kube-system uid 7636242a-7814-438b-b966-4f3955c47014
+
+##### the redeploy mark set by hand on prod-us's delivery profile  [22:08:51]
+clusterprofile.config.projectsveltos.io/podinfo-prod-us annotated
+podinfo pods on prod-us 5s after the mark: 2
+summary podinfo-prod-us-sveltos-prod-us: Failed, applied 2026-12-08T22:09:02Z, failures 1, health check 'deployments-podinfo' for feature Resources failed: resource Deployment podinfo/podinfo is not healthy "resource podinfo/podinfo is not healthy: podinfo: 0 of 2 available"
+prod-us: namespace/podinfo, pods 2, kube-system uid 7636242a-7814-438b-b966-4f3955c47014
+
+##### afterwards  [22:10:28]
+summary podinfo-prod-us-sveltos-prod-us: Provisioned, applied 2026-12-08T22:10:13Z
