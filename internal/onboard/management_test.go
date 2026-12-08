@@ -32,7 +32,7 @@ func TestManagementRelease(t *testing.T) {
 	}
 	script, _ := os.ReadFile(filepath.Join(dir, "apply.sh"))
 	s := string(script)
-	for _, want := range []string{"MANAGEMENT=sveltos-management MANAGEMENT_TARGET=sveltos-targets/mgmt", "cub space update sveltos-management --release-target sveltos-targets/mgmt --quiet",
+	for _, want := range []string{"MANAGEMENT=sveltos-management\n", "cub space update sveltos-management --release-target sveltos-targets/mgmt --quiet",
 		"record() {", "publish_record() {", "record kyverno delivery-kyverno health-kyverno sveltos-kyverno-staging-eu", "\npublish_record\n",
 		`cat "management/variants/$s.yaml"`, `*"no changes were made since :latest bundle"*`} {
 		if !strings.Contains(s, want) {
@@ -79,7 +79,7 @@ func TestManagementReleaseHandover(t *testing.T) {
 		t.Errorf("apply.sh must not record a live profile's delivery profiles: they wait for handover.sh")
 	}
 	handover := HandoverScript(plan)
-	for _, want := range []string{"cub unit create --space sveltos-management delivery-p management/p.yaml --target sveltos-targets/mgmt",
+	for _, want := range []string{"cub unit create --space sveltos-management delivery-p management/p.yaml --change-desc",
 		"cub unit update --space sveltos-management delivery-p management/p.yaml", "cub release publish sveltos-management --quiet",
 		`*"no changes were made since :latest bundle"*`, "k apply -f management/root.yaml"} {
 		if !strings.Contains(handover, want) {
@@ -96,6 +96,30 @@ func TestManagementReleaseHandover(t *testing.T) {
 	for _, f := range []string{"apply.sh", "handover.sh"} {
 		if out, err := exec.Command("bash", "-n", filepath.Join(dir, f)).CombinedOutput(); err != nil {
 			t.Errorf("%s does not parse: %s", f, out)
+		}
+	}
+}
+
+// Since cub v0.11.33 a unit has no Target of its own: it takes its Space's
+// release Target. So the management Space gets one before any unit is made in
+// it, with or without --management-release, and no unit create names one.
+func TestUnitsTakeTheSpaceReleaseTarget(t *testing.T) {
+	live := mgmt + cluster("a", "projectsveltos", "env", "prod") + "apiVersion: config.projectsveltos.io/v1beta1\nkind: ClusterProfile\nmetadata: {name: p, uid: \"1\"}\nspec:\n  clusterSelector: {matchLabels: {env: prod}}\n  helmCharts: [{repositoryURL: https://charts.example.com, chartName: example/p, chartVersion: 1.0.0, releaseName: p, releaseNamespace: p}]\n"
+	for _, release := range []bool{false, true} {
+		opts := exampleOpts
+		opts.ManagementRelease = release
+		for name, plan := range map[string]*Plan{"example": mustPlan(t, exampleDocs(t), opts), "live": mustPlan(t, parse(t, live), Options{ManagementRelease: release})} {
+			for script, text := range map[string]string{"apply.sh": ApplyScript(plan), "handover.sh": HandoverScript(plan)} {
+				target := strings.Index(text, "cub space update sveltos-management --release-target sveltos-targets/mgmt --quiet")
+				for _, l := range strings.Split(text, "\n") {
+					if strings.Contains(l, "cub unit create") && strings.Contains(l, "--target") {
+						t.Errorf("%s, %s, management release %v: a unit create names a Target: %s", name, script, release, l)
+					}
+				}
+				if first := strings.Index(text, "cub unit create --space sveltos-management"); script == "apply.sh" && first >= 0 && (target < 0 || target > first) {
+					t.Errorf("%s, apply.sh, management release %v: the management Space has its release Target before any unit is made in it", name, release)
+				}
+			}
 		}
 	}
 }

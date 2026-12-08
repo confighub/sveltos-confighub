@@ -438,7 +438,7 @@ func TestProposeOnlyApplyScript(t *testing.T) {
 	heldUser, heldJTI = "6f1c9a40-worker-id", ""
 	out, calls, err = run("sveltos-kyverno-prod-us", "", true)
 	if err != nil || !strings.Contains(calls, "serviceaccount token create sveltos-delivery ") ||
-		!strings.Contains(out, "delete it, once Sveltos has fetched with the token: cub worker delete --space sveltos-targets server-worker") {
+		!strings.Contains(out, "delete the old worker once Sveltos has fetched with the token: cub worker delete --space sveltos-targets server-worker") {
 		t.Errorf("a Secret holding a worker's credential is replaced, and the old worker named: %v\n%s", err, out)
 	}
 	heldUser, live = "", ""

@@ -541,27 +541,29 @@ func ApplyScript(plan *Plan) string {
 	if m := plan.Management; m != nil {
 		L = append(L, "", `step "4/6 The management cluster's record: one delivery profile per variant"`,
 			line("cub", "component", "create", m.Component, "--allow-exists", "--quiet"),
-			line("cub", "space", "create", m.Space, "--component", m.Component, "--allow-exists", "--quiet"))
+			line("cub", "space", "create", m.Space, "--component", m.Component, "--allow-exists", "--quiet"),
+			"# The record is for the management cluster's Target: since cub v0.11.33 a",
+			"# unit takes its Space's release Target, and has none of its own.",
+			line("cub", "space", "update", m.Space, "--release-target", plan.TargetsSpace+"/"+m.Target, "--quiet"))
 		if m.Root != nil {
 			L = append(L,
 				"# The management record is delivered from ConfigHub: its Space releases to",
 				"# the management cluster's Target, and each profile's delivery profiles join",
 				"# it once every variant they deliver has a release (step 6).",
-				"MANAGEMENT="+q(m.Space)+" MANAGEMENT_TARGET="+q(plan.TargetsSpace+"/"+m.Target),
-				line("cub", "space", "update", m.Space, "--release-target", plan.TargetsSpace+"/"+m.Target, "--quiet"))
+				"MANAGEMENT="+q(m.Space))
 		}
 		for _, b := range m.ByProfile {
 			if m.Root != nil {
 				continue // record() makes each profile's units once its variants have releases
 			}
 			L = append(L,
-				line("cub", "unit", "create", "--space", m.Space, b.Unit, "management/"+b.Profile+".yaml", "--target", plan.TargetsSpace+"/"+m.Target, "--change-desc", fmt.Sprintf("The profiles that deliver each %s variant's releases to its cluster", b.Profile), "--allow-exists", "--quiet"))
+				line("cub", "unit", "create", "--space", m.Space, b.Unit, "management/"+b.Profile+".yaml", "--change-desc", fmt.Sprintf("The profiles that deliver each %s variant's releases to its cluster", b.Profile), "--allow-exists", "--quiet"))
 			if m.Root == nil {
 				L = append(L, line("cub", "unit", "update", "--space", m.Space, b.Unit, "management/"+b.Profile+".yaml", "--change-desc", fmt.Sprintf("The delivery profiles for every %s variant this plan holds", b.Profile), "--quiet"))
 			}
 			if len(b.Health) > 0 {
 				unit := healthUnit(b.Profile)
-				L = append(L, line("cub", "unit", "create", "--space", m.Space, unit, "management/"+b.Profile+"-health.yaml", "--target", plan.TargetsSpace+"/"+m.Target, "--change-desc", fmt.Sprintf("The continuous health check for the %s profile's clusters", b.Profile), "--allow-exists", "--quiet"))
+				L = append(L, line("cub", "unit", "create", "--space", m.Space, unit, "management/"+b.Profile+"-health.yaml", "--change-desc", fmt.Sprintf("The continuous health check for the %s profile's clusters", b.Profile), "--allow-exists", "--quiet"))
 				if m.Root == nil {
 					L = append(L, line("cub", "unit", "update", "--space", m.Space, unit, "management/"+b.Profile+"-health.yaml", "--change-desc", fmt.Sprintf("The continuous health check for the %s profile's clusters", b.Profile), "--quiet"))
 				}
@@ -655,7 +657,7 @@ func ApplyScript(plan *Plan) string {
 			"  fi",
 			"  unset token issued secret_yaml",
 			"  # A Secret from before cub sveltos 0.15 held a worker's ID and secret.",
-			fmt.Sprintf(`  [ -z "$held" ] || [ "$held" = token ] || echo "The gateway Secret held a worker's credential; it now holds a token of %s. The old worker keeps working until you delete it, once Sveltos has fetched with the token: cub worker delete --space %s %s"`, account, plan.TargetsSpace, oldWorkerSlug),
+			fmt.Sprintf(`  [ -z "$held" ] || [ "$held" = token ] || echo "The gateway Secret held a worker's credential; it now holds a token of %s. With a cub older than v0.11.33, which still has workers, delete the old worker once Sveltos has fetched with the token: cub worker delete --space %s %s"`, account, plan.TargetsSpace, oldWorkerSlug),
 			fmt.Sprintf(`  [ -z "$jti" ] || [ "$jti" = "$new_jti" ] || echo "The gateway Secret had token $jti. If it is still live, revoke it once the new token's LAST-USED moves: cub serviceaccount token revoke %s $jti"`, account),
 			"fi",
 			"# A Secret an earlier apply.sh wrote with kubectl apply keeps a copy of its",
@@ -907,7 +909,7 @@ func HandoverScript(plan *Plan) string {
 		L = append(L, "", "echo "+q("== the management record, delivered from ConfigHub from now on"))
 		unit := func(name, file, why string) {
 			L = append(L,
-				line("cub", "unit", "create", "--space", m.Space, name, file, "--target", plan.TargetsSpace+"/"+m.Target, "--change-desc", why, "--allow-exists", "--quiet"),
+				line("cub", "unit", "create", "--space", m.Space, name, file, "--change-desc", why, "--allow-exists", "--quiet"),
 				line("cub", "unit", "update", "--space", m.Space, name, file, "--change-desc", why, "--quiet"))
 		}
 		for _, p := range live {
@@ -1165,7 +1167,7 @@ var recordFunctions = []string{
 	"# record_unit <unit> <file> <reason>: the unit in the management record, made",
 	"# or brought up to date.",
 	"record_unit() {",
-	`  cub unit create --space "$MANAGEMENT" "$1" "$2" --target "$MANAGEMENT_TARGET" --change-desc "$3" --allow-exists --quiet`,
+	`  cub unit create --space "$MANAGEMENT" "$1" "$2" --change-desc "$3" --allow-exists --quiet`,
 	`  cub unit update --space "$MANAGEMENT" "$1" "$2" --change-desc "$3" --quiet`,
 	"}",
 	"# publish_record: publish the management record, and make sure the root",

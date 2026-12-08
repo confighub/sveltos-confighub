@@ -273,15 +273,18 @@ holds sveltos-kyverno-policies-prod-us 1
 step "4/6 The management cluster's record: one delivery profile per variant"
 cub component create sveltos-management --allow-exists --quiet
 cub space create sveltos-management --component sveltos-management --allow-exists --quiet
-cub unit create --space sveltos-management delivery-ingress-nginx management/ingress-nginx.yaml --target sveltos-targets/mgmt --change-desc 'The profiles that deliver each ingress-nginx variant'\''s releases to its cluster' --allow-exists --quiet
+# The record is for the management cluster's Target: since cub v0.11.33 a
+# unit takes its Space's release Target, and has none of its own.
+cub space update sveltos-management --release-target sveltos-targets/mgmt --quiet
+cub unit create --space sveltos-management delivery-ingress-nginx management/ingress-nginx.yaml --change-desc 'The profiles that deliver each ingress-nginx variant'\''s releases to its cluster' --allow-exists --quiet
 cub unit update --space sveltos-management delivery-ingress-nginx management/ingress-nginx.yaml --change-desc 'The delivery profiles for every ingress-nginx variant this plan holds' --quiet
-cub unit create --space sveltos-management health-ingress-nginx management/ingress-nginx-health.yaml --target sveltos-targets/mgmt --change-desc 'The continuous health check for the ingress-nginx profile'\''s clusters' --allow-exists --quiet
+cub unit create --space sveltos-management health-ingress-nginx management/ingress-nginx-health.yaml --change-desc 'The continuous health check for the ingress-nginx profile'\''s clusters' --allow-exists --quiet
 cub unit update --space sveltos-management health-ingress-nginx management/ingress-nginx-health.yaml --change-desc 'The continuous health check for the ingress-nginx profile'\''s clusters' --quiet
-cub unit create --space sveltos-management delivery-kyverno management/kyverno.yaml --target sveltos-targets/mgmt --change-desc 'The profiles that deliver each kyverno variant'\''s releases to its cluster' --allow-exists --quiet
+cub unit create --space sveltos-management delivery-kyverno management/kyverno.yaml --change-desc 'The profiles that deliver each kyverno variant'\''s releases to its cluster' --allow-exists --quiet
 cub unit update --space sveltos-management delivery-kyverno management/kyverno.yaml --change-desc 'The delivery profiles for every kyverno variant this plan holds' --quiet
-cub unit create --space sveltos-management health-kyverno management/kyverno-health.yaml --target sveltos-targets/mgmt --change-desc 'The continuous health check for the kyverno profile'\''s clusters' --allow-exists --quiet
+cub unit create --space sveltos-management health-kyverno management/kyverno-health.yaml --change-desc 'The continuous health check for the kyverno profile'\''s clusters' --allow-exists --quiet
 cub unit update --space sveltos-management health-kyverno management/kyverno-health.yaml --change-desc 'The continuous health check for the kyverno profile'\''s clusters' --quiet
-cub unit create --space sveltos-management delivery-kyverno-policies management/kyverno-policies.yaml --target sveltos-targets/mgmt --change-desc 'The profiles that deliver each kyverno-policies variant'\''s releases to its cluster' --allow-exists --quiet
+cub unit create --space sveltos-management delivery-kyverno-policies management/kyverno-policies.yaml --change-desc 'The profiles that deliver each kyverno-policies variant'\''s releases to its cluster' --allow-exists --quiet
 cub unit update --space sveltos-management delivery-kyverno-policies management/kyverno-policies.yaml --change-desc 'The delivery profiles for every kyverno-policies variant this plan holds' --quiet
 
 step "5/6 Release each variant, stage by stage: promote, approve, publish"
@@ -372,7 +375,7 @@ elif [ "$live" != 1 ]; then
   fi
   unset token issued secret_yaml
   # A Secret from before cub sveltos 0.15 held a worker's ID and secret.
-  [ -z "$held" ] || [ "$held" = token ] || echo "The gateway Secret held a worker's credential; it now holds a token of sveltos-delivery. The old worker keeps working until you delete it, once Sveltos has fetched with the token: cub worker delete --space sveltos-targets server-worker"
+  [ -z "$held" ] || [ "$held" = token ] || echo "The gateway Secret held a worker's credential; it now holds a token of sveltos-delivery. With a cub older than v0.11.33, which still has workers, delete the old worker once Sveltos has fetched with the token: cub worker delete --space sveltos-targets server-worker"
   [ -z "$jti" ] || [ "$jti" = "$new_jti" ] || echo "The gateway Secret had token $jti. If it is still live, revoke it once the new token's LAST-USED moves: cub serviceaccount token revoke sveltos-delivery $jti"
 fi
 # A Secret an earlier apply.sh wrote with kubectl apply keeps a copy of its
