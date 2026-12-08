@@ -246,7 +246,13 @@ releases cannot read the gzipped layers ConfigHub's gateway serves), then:
 6. On your management cluster, adds the gateway Secret and the delivery
    profiles. From then on Sveltos delivers each variant's latest release to
    its cluster, within a minute of it being published, and puts back
-   anything changed by hand.
+   anything changed by hand. The script also marks each delivery profile
+   with its variant's newest release
+   (`profile.projectsveltos.io/redeploy: release-<n>`). On Sveltos v1.16.0
+   and later a new mark makes Sveltos fetch within seconds, so a release
+   the script publishes arrives in seconds (11 on kind, in a test) rather
+   than at the next fetch. If the mark cannot be set, the script says so
+   and goes on: the release arrives at the next fetch.
 
 ![A delivery profile as apply writes it, annotated: one per variant, addressed to one cluster by clusterRefs, drift put back, continueOnError always on, and one policyRefs entry reading the variant's latest approved release from ConfigHub's OCI gateway with a token of the delivery service account](../images/sveltos/sveltos-delivery-profile.svg)
 
@@ -868,7 +874,8 @@ newly selects a cluster:
    its variant has a release.
 4. Once someone approves, the watcher's next look runs `apply.sh` again. That
    publishes the release, finishes the order and applies the delivery
-   profile, and Sveltos delivers within a minute.
+   profile, marked with the new release, and Sveltos delivers within
+   seconds.
 
 While it waits, the watcher only looks. It runs `apply.sh` again only when the
 order has gained an approval.

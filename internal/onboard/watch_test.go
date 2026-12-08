@@ -226,6 +226,7 @@ case "$*" in
     for s in $UNRELEASED; do [ "$3" = "$s" ] && { echo "$3" >> "$LOG.published"; exit 0; }; done
     echo "Failed: HTTP 400: no changes were made since :latest bundle" >&2; exit 1 ;;
   "release list "*)
+    case "$*" in *"max // 0"*) [ -z "$MAX_FAILS" ] || exit 1 ;; esac
     grep -qx "$4" "$LOG.published" 2>/dev/null && { echo 1; exit 0; }
     for s in $UNRELEASED; do [ "$4" = "$s" ] && { echo 0; exit 0; }; done
     echo 1 ;;
@@ -249,6 +250,7 @@ case "$*" in
       case "$a" in generic) next=1 ;; --from-literal=username=*) user=${a#--from-literal=username=} ;; --from-file=password=*) pw=$(cat "${a#--from-file=password=}") ;; esac
     done
     printf 'kind: Secret\nmetadata:\n  name: %s\ndata:\n  username: %s\n  password: %s\n' "$name" "$(printf '%s' "$user" | base64)" "$(printf '%s' "$pw" | base64)" ;;
+  *"annotate clusterprofile "*) [ -z "$ANNOTATE_FAILS" ] || exit 1 ;;
   *"apply -f management/"*" -l "*) echo "clusterprofile.config.projectsveltos.io/${@: -1} created" ;;
 esac
 exit 0
@@ -276,13 +278,13 @@ func TestProposeOnlyApplyScript(t *testing.T) {
 	bin := t.TempDir()
 	fakeTools(t, bin)
 	order := "sveltos-kyverno-base/" + plan.Profiles[0].ReleaseOrder
-	needs, held, heldUser, heldJTI, live := "", "", "", "", ""
+	needs, held, heldUser, heldJTI, live, maxFails, annotateFails := "", "", "", "", "", "", ""
 	var applied string
 	run := func(unreleased, waiting string, propose bool) (string, string, error) {
 		log := filepath.Join(t.TempDir(), "calls")
 		cmd := exec.Command("bash", filepath.Join(dir, "apply.sh"))
 		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log, "UNRELEASED="+unreleased, "WAITING="+waiting, "RETRY_SECONDS=0", "NEEDS="+needs, "HELD="+held,
-			"HELD_USER="+heldUser, "HELD_JTI="+heldJTI, "LIVE="+live)
+			"HELD_USER="+heldUser, "HELD_JTI="+heldJTI, "LIVE="+live, "MAX_FAILS="+maxFails, "ANNOTATE_FAILS="+annotateFails)
 		if propose {
 			cmd.Env = append(cmd.Env, "PROPOSE_ONLY=1")
 		}
@@ -326,6 +328,29 @@ func TestProposeOnlyApplyScript(t *testing.T) {
 	if !strings.Contains(calls, "-l sveltos.confighub.com/variant=sveltos-kyverno-prod-eu") || strings.Contains(calls, "variant=sveltos-kyverno-prod-us") ||
 		!strings.Contains(out, "sveltos-kyverno-prod-us has no release yet, so its delivery profile waits") {
 		t.Errorf("only a variant with a release gets its delivery profile:\n%s", calls)
+	}
+
+	// Each variant with a release has its delivery profile marked with the
+	// newest one, so Sveltos fetches it within seconds; one without, not.
+	if !strings.Contains(calls, "kubectl annotate clusterprofile -l sveltos.confighub.com/variant=sveltos-kyverno-prod-eu profile.projectsveltos.io/redeploy=release-1 --overwrite") ||
+		strings.Contains(calls, "annotate clusterprofile -l sveltos.confighub.com/variant=sveltos-kyverno-prod-us") {
+		t.Errorf("a released variant's delivery profile is marked with its newest release, an unreleased one's is not:\n%s", calls)
+	}
+
+	// The mark only speeds delivery up: when the newest release cannot be
+	// read, or the mark cannot be set, the script says so and goes on.
+	maxFails = "1"
+	out, calls, err = run("sveltos-kyverno-prod-us", "sveltos-kyverno-prod-us", true)
+	maxFails = ""
+	if err != nil || strings.Contains(calls, "annotate clusterprofile") ||
+		!strings.Contains(out, "sveltos-kyverno-prod-eu: could not read its newest release, so its delivery profile is not marked") {
+		t.Errorf("a failed read of the newest release leaves the profile unmarked and the script going: %v\n%s\n%s", err, out, calls)
+	}
+	annotateFails = "1"
+	out, _, err = run("sveltos-kyverno-prod-us", "sveltos-kyverno-prod-us", true)
+	annotateFails = ""
+	if err != nil || !strings.Contains(out, "sveltos-kyverno-prod-eu: its delivery profile could not be marked, so Sveltos fetches release 1 within a minute") {
+		t.Errorf("a failed mark leaves the script going: %v\n%s", err, out)
 	}
 
 	_, calls, err = run("sveltos-kyverno-staging-us", "sveltos-kyverno-staging-us", true)

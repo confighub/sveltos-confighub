@@ -80,13 +80,13 @@ Measured on ConfigHub (v0.6.5 where a log records the version) and on kind with 
 
 **A custom resource listed before its CRD stops a fresh cluster.**
 - **What happens:** without `continueOnError`, Sveltos stops at the first object that fails, on every retry. NVIDIA's GPU operator chart does this.
-- **What to do:** delivery profiles set `continueOnError: true`. The Sveltos maintainers have made OCI delivery apply CRDs first, in v1.16.0, the release after v1.15.0; we have not measured it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
+- **What to do:** delivery profiles set `continueOnError: true`. From v1.16.0, OCI delivery applies CRDs first: on v1.16.1, a release listing a custom resource before its CRD reached `Provisioned` without `continueOnError` (8 December 2026, kind). The delivery profiles keep it for now, as it also stops one bad object from holding back the rest ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
 
-**A new release reaches a cluster within the fetch interval.**
-- **What happens:** delivery profiles fetch every minute. A redeploy annotation, `profile.projectsveltos.io/redeploy`, came in v1.16.0, the release after v1.15.0. The delivery profiles do not use it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
+**A new release reaches a cluster within the fetch interval, unless `apply.sh` published it.**
+- **What happens:** delivery profiles fetch every minute. `apply.sh` (and so `cub sveltos watch`) marks each delivery profile with its variant's newest release, `profile.projectsveltos.io/redeploy: release-<n>`; on Sveltos v1.16.0 and later a new mark makes Sveltos fetch within seconds: in a test on kind with v1.16.1, the cluster was re-applied 11 seconds after the script's mark, and the other variants' profiles were left alone. A release published some other way waits for the next fetch. With `--management-release`, the delivery profiles come from the management record, and are not marked ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
 
 **A health check that never passes leaves the profile `Provisioning`.**
-- **What happens:** `maxConsecutiveFailures` counts health checks from v1.16.0, the release after v1.15.0, the Sveltos maintainers say; we have not measured it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
+- **What happens:** the delivery profiles set no `maxConsecutiveFailures`, so Sveltos retries without end. From v1.16.0 that limit counts health checks too: on v1.16.1, with a limit of 3, a check that never passed ended `FailedNonRetriable` at the fourth failure, Sveltos stopped retrying, and a new release reset the count (8 December 2026, kind). Whether a cluster that is unreachable for a while counts against the limit on v1.16 has not been measured (v1.17.0 skips such a cluster until it is back); if it does, the cluster would stay failed until the next release. So the delivery profiles do not set one yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
 
 **Removing a profile withdraws what it deployed.**
 - **What happens:** that is the default `stopMatchingBehavior`.

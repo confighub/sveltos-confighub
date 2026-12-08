@@ -163,7 +163,25 @@ deliver() {
       fi
     done
   fi
+  for s in "$@"; do redeploy "$s"; done
   watch_health "$health"
+}
+# redeploy <variant Space>: mark the variant's delivery profile with its
+# newest published release. Sveltos v1.16.0 and later then fetch it within
+# seconds (11 on kind, in a test) rather than at the next fetch, within a
+# minute. The mark changes only when a release is published; an older
+# Sveltos ignores it. It only speeds delivery up, so when it cannot be set
+# the script says so and goes on.
+redeploy() {
+  local n
+  n=$(cub release list --space "$1" -o 'jq=[.[] | select(.Release.Published) | .Release.ReleaseNum] | max // 0') ||
+    { echo "$1: could not read its newest release, so its delivery profile is not marked and Sveltos fetches it within a minute" >&2; return 0; }
+  case "$n" in
+    0) return 0 ;;
+    ''|*[!0-9]*) echo "$1: its newest release read as '$n', so its delivery profile is not marked and Sveltos fetches it within a minute" >&2; return 0 ;;
+  esac
+  k annotate clusterprofile -l "sveltos.confighub.com/variant=$1" profile.projectsveltos.io/redeploy="release-$n" --overwrite >/dev/null ||
+    echo "$1: its delivery profile could not be marked, so Sveltos fetches release $n within a minute" >&2
 }
 # watch_health <file>: the profile's continuous health check, which Sveltos
 # runs on its clusters all the time. A management cluster without Sveltos's
@@ -365,5 +383,5 @@ deliver kyverno sveltos-kyverno-staging-eu sveltos-kyverno-prod-eu sveltos-kyver
 deliver kyverno-policies sveltos-kyverno-policies-staging-eu sveltos-kyverno-policies-prod-eu sveltos-kyverno-policies-prod-us
 
 echo
-echo "Done. Sveltos delivers each variant's release to its cluster within a minute. Watch it with:"
+echo "Done. Sveltos delivers each variant's release to its cluster within a minute, within seconds on v1.16.0 and later. Watch it with:"
 echo "  kubectl get clustersummaries -A"
