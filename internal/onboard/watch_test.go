@@ -328,6 +328,13 @@ func TestProposeOnlyApplyScript(t *testing.T) {
 		t.Errorf("only a variant with a release gets its delivery profile:\n%s", calls)
 	}
 
+	// Each variant with a release has its delivery profile marked with the
+	// newest one, so Sveltos fetches it at once; one without, not.
+	if !strings.Contains(calls, "kubectl annotate clusterprofile -l sveltos.confighub.com/variant=sveltos-kyverno-prod-eu profile.projectsveltos.io/redeploy=release-1 --overwrite") ||
+		strings.Contains(calls, "annotate clusterprofile -l sveltos.confighub.com/variant=sveltos-kyverno-prod-us") {
+		t.Errorf("a released variant's delivery profile is marked with its newest release, an unreleased one's is not:\n%s", calls)
+	}
+
 	_, calls, err = run("sveltos-kyverno-staging-us", "sveltos-kyverno-staging-us", true)
 	if err != nil || strings.Contains(calls, "--target-stage prod") {
 		t.Errorf("a stage waits behind the stage ahead of it: %v\n%s", err, calls)

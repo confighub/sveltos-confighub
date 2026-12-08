@@ -29,6 +29,11 @@ walkthrough.
 
 ## Unreleased
 
+- `apply.sh` marks each delivery profile with its variant's newest
+  release (`profile.projectsveltos.io/redeploy: release-<n>`). On Sveltos
+  v1.16.0 and later a new mark makes Sveltos fetch at once, so a release
+  the script, or `cub sveltos watch`, publishes reaches its cluster in
+  seconds rather than at the next fetch, within a minute (#77).
 - `cub sveltos compare --fields` dry-runs each released object on the
   cluster as a server-side apply under its own field manager, and names
   each field the handover would take from someone else, with its value

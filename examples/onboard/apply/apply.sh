@@ -163,7 +163,19 @@ deliver() {
       fi
     done
   fi
+  for s in "$@"; do redeploy "$s"; done
   watch_health "$health"
+}
+# redeploy <variant Space>: mark the variant's delivery profile with its
+# newest published release. Sveltos v1.16.0 and later then fetch it at once,
+# about 11 seconds on kind, rather than at the next fetch, within a minute.
+# The mark changes only when a release is published; an older Sveltos
+# ignores it.
+redeploy() {
+  local n
+  n=$(cub release list --space "$1" -o 'jq=[.[] | select(.Release.Published) | .Release.ReleaseNum] | max // 0')
+  case "$n" in ''|*[!0-9]*|0) return 0 ;; esac
+  k annotate clusterprofile -l "sveltos.confighub.com/variant=$1" profile.projectsveltos.io/redeploy="release-$n" --overwrite >/dev/null
 }
 # watch_health <file>: the profile's continuous health check, which Sveltos
 # runs on its clusters all the time. A management cluster without Sveltos's
