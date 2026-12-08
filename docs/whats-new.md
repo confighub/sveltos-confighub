@@ -29,6 +29,16 @@ walkthrough.
 
 ## Unreleased
 
+- `cub sveltos compare --fields` dry-runs each released object on the
+  cluster as a server-side apply under its own field manager, and names
+  each field the handover would take from someone else, with its value
+  now and after, and who set it: a `kubectl scale`, a `kubectl edit`, an
+  operator, an autoscaler. Helm's record cannot show those. A value
+  written another way but equal, such as a cpu request of `0.1` held as
+  `100m`, is not named. A Secret is compared key by key, and its values,
+  like env values, are never shown. It also names each object the cluster
+  refuses even in a dry run. `handover.sh` runs it, and stops on what it
+  names unless `ACCEPT_DIFFERENCES=yes` (#88).
 - `apply.sh` notes when the management cluster runs an addon controller older
   than Sveltos v1.16.1, which fixes a namespaced Profile reading other
   namespaces (GHSA-p45x-hwmp-fvrj). It goes on: the ClusterProfiles it writes

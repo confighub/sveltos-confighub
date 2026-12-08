@@ -252,7 +252,7 @@ Guide: https://github.com/confighub/sveltos-confighub/blob/main/docs/user/onboar
 	var lc onboard.LiveCheck
 	var cluster, release string
 	compare := &cobra.Command{
-		Use:   "compare --cluster <kind>/<namespace>/<name> --release <namespace>/<name> --space <variant space> --unit <unit>",
+		Use:   "compare --cluster <kind>/<namespace>/<name> --release <namespace>/<name> --space <variant space> --unit <unit> [--fields]",
 		Short: "Compare what ConfigHub released for a variant with what Helm installed on its cluster; handover.sh runs it",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
@@ -282,7 +282,19 @@ Guide: https://github.com/confighub/sveltos-confighub/blob/main/docs/user/onboar
 			for _, n := range r.Comparison.Notes {
 				fmt.Fprintf(w, "  (%s)\n", n)
 			}
-			if len(r.Comparison.Differences) > 0 {
+			if len(r.Owned) > 0 {
+				fmt.Fprintf(w, "%s %s: the handover would change fields set on the cluster, which a dry run names with who set them:\n", lc.Cluster, lc.Release)
+				for _, o := range r.Owned {
+					fmt.Fprintf(w, "  - %s\n", o)
+				}
+			}
+			if len(r.Unchecked) > 0 {
+				fmt.Fprintf(w, "%s %s: the cluster refused a dry run of what the handover would apply, so the delivery profile may fail there too:\n", lc.Cluster, lc.Release)
+				for _, u := range r.Unchecked {
+					fmt.Fprintf(w, "  - %s\n", u)
+				}
+			}
+			if len(r.Comparison.Differences) > 0 || len(r.Owned) > 0 || len(r.Unchecked) > 0 {
 				return errProblems{}
 			}
 			return nil
@@ -294,6 +306,7 @@ Guide: https://github.com/confighub/sveltos-confighub/blob/main/docs/user/onboar
 	compare.Flags().StringVar(&release, "release", "", "the Helm release, as <namespace>/<name>")
 	compare.Flags().StringVar(&lc.Space, "space", "", "the variant's Space")
 	compare.Flags().StringVar(&lc.Unit, "unit", "", "the chart's unit")
+	compare.Flags().BoolVar(&lc.Fields, "fields", false, "also dry-run apply each released object on the cluster, and name who set each field the handover would change (a person's kubectl edit, an operator, an autoscaler)")
 
 	var so onboard.StatusOptions
 	var watch bool
