@@ -436,6 +436,13 @@ without its values, and did not name a Secret written with `stringData` and
 left alone, nor a TLS Secret released but not on the cluster yet. Helm itself writes with a client-side update, which the
 server reports the same way; that was not part of the measurement.
 
+Recorded against ConfigHub v0.11.33 on 8 December 2026, with a chart Sveltos
+v1.16.1 installed through Helm: a cpu request set by `kubectl edit` was named
+with its manager, `kubectl-edit`, and stopped the handover, which changed
+nothing. With `ACCEPT_DIFFERENCES=yes` it went ahead, and the delivery
+profile put the request back to what ConfigHub releases within a minute
+([handover-fields-2026-12-08.log](../../examples/onboard/handover-fields-2026-12-08.log)).
+
 Until then your live profiles keep managing everything. `handover.sh` sets
 each live profile to `stopMatchingBehavior: LeavePolicies`, so deleting it
 leaves everything in place, waits until Sveltos has taken that up on each of

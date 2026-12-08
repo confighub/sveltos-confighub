@@ -47,6 +47,10 @@ onboarding, both found recording the handover against ConfigHub (#88).
   `ACCEPT_DIFFERENCES` says.
 - The note on a gateway Secret that held a worker's credential says to
   delete the old worker only with a `cub` that still has workers.
+- Recorded against ConfigHub: `handover.sh` named a cpu request set by
+  `kubectl edit`, with its manager, and stopped; with
+  `ACCEPT_DIFFERENCES=yes` the delivery profile put it back within a minute
+  ([the log](../examples/onboard/handover-fields-2026-12-08.log), #88).
 
 ## 0.16.0, 2026-12-08
 
