@@ -45,6 +45,10 @@ walkthrough.
   replaced and Helm's release stayed at its revision. With
   `--management-release` it stops: the root profile would apply the
   delivery profiles again.
+- Both scripts now wait until Sveltos has taken up `LeavePolicies` on each
+  of a profile's clusters before deleting it, where `handover.sh` waited a
+  fixed 20 seconds, and stop rather than delete if it has not in two
+  minutes.
 - `cub sveltos compare --fields` dry-runs each released object on the
   cluster as a server-side apply under its own field manager, and names
   each field the handover would take from someone else, with its value

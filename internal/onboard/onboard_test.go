@@ -1133,8 +1133,9 @@ func TestHandoverStopsWhenWhatIsLiveHasChanged(t *testing.T) {
 args="$*"
 case "$args" in
   *"get secret"*) exit 0 ;;
-  *"get clusterprofile p -o yaml"*) [ -n "$PROFILE_NOW" ] || exit 1; printf 'apiVersion: config.projectsveltos.io/v1beta1\nkind: ClusterProfile\nmetadata:\n  creationTimestamp: "2026-12-08T09:00:00Z"\n  generation: 3\n  name: p\n  resourceVersion: "77"\n  uid: u-1\nspec:\n  stopMatchingBehavior: WithdrawPolicies\nstatus:\n  matchingClusters: []\n' ;;
-  *"get configmap policies -n default -o yaml"*) printf 'apiVersion: v1\ndata:\n  p.yaml: x\nkind: ConfigMap\nmetadata:\n  name: policies\n  namespace: default\n  resourceVersion: "41"\n' ;;
+  *"get clusterprofile p -o yaml"*) [ -n "$PROFILE_NOW" ] || exit 1; printf 'apiVersion: config.projectsveltos.io/v1beta1\nkind: ClusterProfile\nmetadata:\n  creationTimestamp: "2026-12-08T09:00:00Z"\n  generation: 3\n  name: p\n  resourceVersion: "77"\n  uid: u-1\nspec:\n  stopMatchingBehavior: %s\nstatus:\n  matchingClusters: []\n' "${PROFILE_NOW##* }" ;;
+  *"get configmap policies -n default -o yaml"*) printf 'apiVersion: v1\ndata:\n  p.yaml: x\n  uid: a key named like a server field\nkind: ConfigMap\nmetadata:\n  name: policies\n  namespace: default\n  resourceVersion: "41"\n' ;;
+  *"get clustersummary"*) printf 'LeavePolicies\nLeavePolicies\n' ;;
   *"get clusterprofile"*uid*) [ -n "$PROFILE_NOW" ] || exit 1; printf '%s' "$PROFILE_NOW" ;;
   *"get clusterprofile"*matchingClusters*) [ -n "$PROFILE_NOW" ] || exit 1; printf '%b' "$CLUSTERS_NOW" ;;
   *"get clusterprofile"*) [ -n "$PROFILE_NOW" ] || exit 1 ;;
@@ -1184,21 +1185,21 @@ esac
 			}
 			// The profile and its policies are saved, as they were before
 			// the first run changed anything, without what the server sets.
-			saved, _ := os.ReadFile(filepath.Join(dir, "handover-state", "clusterprofile-p.yaml"))
+			saved, _ := os.ReadFile(filepath.Join(dir, "handover-state", "clusterprofile_p.yaml"))
 			if !strings.Contains(string(saved), "stopMatchingBehavior: WithdrawPolicies") || strings.Contains(string(saved), "uid:") ||
 				strings.Contains(string(saved), "resourceVersion") || strings.Contains(string(saved), "status:") || strings.Contains(string(saved), "generation") {
 				t.Errorf("%s: the live profile is saved as it was, to apply again:\n%s", c.name, saved)
 			}
-			policies, _ := os.ReadFile(filepath.Join(dir, "handover-state", "configmap-default-policies.yaml"))
-			if !strings.Contains(string(policies), "p.yaml: x") || strings.Contains(string(policies), "resourceVersion") {
+			policies, _ := os.ReadFile(filepath.Join(dir, "handover-state", "configmap_default_policies.yaml"))
+			if !strings.Contains(string(policies), "p.yaml: x") || !strings.Contains(string(policies), "uid: a key") || strings.Contains(string(policies), "resourceVersion") {
 				t.Errorf("%s: the policies are saved too:\n%s", c.name, policies)
 			}
 			logged, _ := os.ReadFile(filepath.Join(dir, "handover-state", "handover.log"))
 			if !strings.Contains(string(logged), "applied the delivery profiles in management/p.yaml") {
 				t.Errorf("%s: each step is logged:\n%s", c.name, logged)
 			}
-			if from, _ := os.ReadFile(filepath.Join(dir, "handover-state", "clusterprofile-p.yaml.from")); string(from) != "uid u-1 generation 3\n" {
-				t.Errorf("%s: the copy says which export it was made from: %q", c.name, from)
+			if from, _ := os.ReadFile(filepath.Join(dir, "handover-state", "clusterprofile_p.yaml.from")); string(from) != "u-1 3\n" {
+				t.Errorf("%s: the copy says which profile, at which generation, it was made from: %q", c.name, from)
 			}
 			continue
 		}
@@ -1211,10 +1212,9 @@ esac
 	}
 }
 
-// A copy saved by an earlier handover, of an earlier export, is replaced; a
-// copy of this export is kept, so a run that stopped part-way keeps what it
-// saved before changing anything.
-func TestHandoverReplacesACopyOfAnotherExport(t *testing.T) {
+// A copy saved by an earlier handover is replaced unless it is of this very
+// profile, made before a run that stopped part-way set it to LeavePolicies.
+func TestHandoverKeepsOnlyACopyFromBeforeItsOwnChange(t *testing.T) {
 	if _, err := exec.LookPath("bash"); err != nil {
 		t.Skip("needs bash")
 	}
@@ -1223,23 +1223,27 @@ func TestHandoverReplacesACopyOfAnotherExport(t *testing.T) {
 	if err := os.MkdirAll(state, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := "set -euo pipefail\ncd " + dir + "\nk() { printf 'kind: ClusterProfile\\nspec: {now: 1}\\n'; }\nfail() { echo \"$*\" >&2; exit 1; }\n" + strings.Join(stateHelpers, "\n") + "\nsave clusterprofile p \"uid u-2 generation 1\"\n"
-	run := func() string {
-		out, err := exec.Command("bash", "-c", script).CombinedOutput()
-		if err != nil {
-			t.Fatalf("%v: %s", err, out)
+	script := "set -euo pipefail\ncd " + dir + "\nk() { case \"$*\" in *jsonpath*) echo \"$NOW\" ;; *) printf 'kind: ClusterProfile\\nspec: {now: 1}\\n' ;; esac; }\nfail() { echo \"$*\" >&2; exit 1; }\n" + strings.Join(stateHelpers, "\n") + "\nsave_profile p\n"
+	for _, c := range []struct {
+		name, from, now string
+		kept            bool
+	}{
+		{"another profile of that name", "u-1 3", "u-2 1 WithdrawPolicies", false},
+		{"this profile, untouched", "u-2 1", "u-2 1 WithdrawPolicies", true},
+		{"this profile, set to LeavePolicies by a run that stopped", "u-2 1", "u-2 2 LeavePolicies", true},
+		{"this profile, edited since", "u-2 1", "u-2 3 WithdrawPolicies", false},
+	} {
+		os.WriteFile(filepath.Join(state, "clusterprofile_p.yaml"), []byte("kind: ClusterProfile\nspec: {before: 1}\n"), 0o644)
+		os.WriteFile(filepath.Join(state, "clusterprofile_p.yaml.from"), []byte(c.from+"\n"), 0o644)
+		cmd := exec.Command("bash", "-c", script)
+		cmd.Env = append(os.Environ(), "NOW="+c.now)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v: %s", c.name, err, out)
 		}
-		saved, _ := os.ReadFile(filepath.Join(state, "clusterprofile-p.yaml"))
-		return string(saved)
-	}
-	os.WriteFile(filepath.Join(state, "clusterprofile-p.yaml"), []byte("kind: ClusterProfile\nspec: {old: 1}\n"), 0o644)
-	os.WriteFile(filepath.Join(state, "clusterprofile-p.yaml.from"), []byte("uid u-1 generation 3\n"), 0o644)
-	if saved := run(); !strings.Contains(saved, "now: 1") {
-		t.Errorf("a copy of an earlier export is replaced:\n%s", saved)
-	}
-	os.WriteFile(filepath.Join(state, "clusterprofile-p.yaml"), []byte("kind: ClusterProfile\nspec: {first: 1}\n"), 0o644)
-	if saved := run(); !strings.Contains(saved, "first: 1") {
-		t.Errorf("a copy of this export is kept:\n%s", saved)
+		saved, _ := os.ReadFile(filepath.Join(state, "clusterprofile_p.yaml"))
+		if kept := strings.Contains(string(saved), "before: 1"); kept != c.kept {
+			t.Errorf("%s: kept %v, want %v:\n%s", c.name, kept, c.kept, saved)
+		}
 	}
 }
 
@@ -1264,8 +1268,10 @@ func TestRollbackHandsBackFromWhatHandoverSaved(t *testing.T) {
 args="$*"
 case "$args" in
   *"get clusterprofile p-a"*|*"get clusterprofile p-b"*) [ -n "$DELIVERING" ] ;;
-  *"get clusterprofile p"*) exit 1 ;;
+  *"get clusterprofile p"*) [ -f "$LOG.p-live" ] ;;
+  *"get clustersummary"*) printf '%s\n' ${SUMMARIES:-LeavePolicies LeavePolicies} ;;
   *"get -f handover-state/configmap"*) exit 1 ;;
+  *"apply -f handover-state/clusterprofile_p.yaml"*) echo "$args" >> "$LOG"; touch "$LOG.p-live" ;;
   *) echo "$args" >> "$LOG" ;;
 esac
 `
@@ -1278,11 +1284,12 @@ esac
 	if err := os.WriteFile(script, []byte(RollbackScript(plan)), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	summaries := ""
 	run := func(delivering string) (string, string, error) {
 		log := filepath.Join(dir, "kubectl.log")
 		os.Remove(log)
 		cmd := exec.Command("bash", script)
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log, "DELIVERING="+delivering)
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log, "DELIVERING="+delivering, "SUMMARIES="+summaries)
 		out, err := cmd.CombinedOutput()
 		changed, _ := os.ReadFile(log)
 		return string(out), string(changed), err
@@ -1291,23 +1298,34 @@ esac
 	// Without the saved profile, and with the live one gone, there is
 	// nothing to go back to: it stops before changing anything.
 	out, changed, err := run("yes")
-	if err == nil || !strings.Contains(out, "handover-state/clusterprofile-p.yaml is not here") || changed != "" {
+	if err == nil || !strings.Contains(out, "handover-state/clusterprofile_p.yaml is not here") || changed != "" {
 		t.Errorf("with nothing saved, rollback.sh stops first (err %v):\n%s\nkubectl changed:\n%s", err, out, changed)
 	}
 
-	for name, text := range map[string]string{"clusterprofile-p.yaml": "kind: ClusterProfile\n", "configmap-default-policies.yaml": "kind: ConfigMap\n"} {
-		if err := os.WriteFile(filepath.Join(dir, "handover-state", name), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
+	save := func() {
+		for name, text := range map[string]string{"clusterprofile_p.yaml": "kind: ClusterProfile\n", "clusterprofile_p.yaml.from": "u-1 3\n", "configmap_default_policies.yaml": "kind: ConfigMap\n"} {
+			if err := os.WriteFile(filepath.Join(dir, "handover-state", name), []byte(text), 0o644); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
+	save()
+	// Until Sveltos has taken up LeavePolicies on every cluster, nothing is
+	// deleted.
+	summaries = "LeavePolicies WithdrawPolicies"
+	out, changed, err = run("yes")
+	if err == nil || !strings.Contains(out, "has not taken up LeavePolicies on p-a's clusters") || strings.Contains(changed, "delete") || strings.Contains(changed, "apply") {
+		t.Errorf("a delivery profile Sveltos has not set to LeavePolicies everywhere is not deleted (err %v):\n%s\nkubectl changed:\n%s", err, out, changed)
+	}
+	summaries = ""
 	out, changed, err = run("yes")
 	want := []string{
 		`patch clusterprofile p-a --type merge -p {"spec":{"stopMatchingBehavior":"LeavePolicies"}}`,
 		`patch clusterprofile p-b --type merge -p {"spec":{"stopMatchingBehavior":"LeavePolicies"}}`,
-		"delete clusterprofile p-a --wait=true",
-		"delete clusterprofile p-b --wait=true",
-		"create -f handover-state/configmap-default-policies.yaml",
-		"apply -f handover-state/clusterprofile-p.yaml",
+		"delete clusterprofile p-a --wait=true --timeout=5m",
+		"delete clusterprofile p-b --wait=true --timeout=5m",
+		"create -f handover-state/configmap_default_policies.yaml",
+		"apply -f handover-state/clusterprofile_p.yaml",
 	}
 	if err != nil || strings.TrimSpace(changed) != strings.Join(want, "\n") {
 		t.Errorf("the delivery profiles step aside, then the policies and the live profile come back (err %v):\n%s\nkubectl changed:\n%s", err, out, changed)
@@ -1316,10 +1334,14 @@ esac
 	if !strings.Contains(string(logged), "rollback: p-a: deleted, leaving everything it deployed in place") || !strings.Contains(string(logged), "rollback: applied p as handover.sh saved it") {
 		t.Errorf("each step is logged:\n%s", logged)
 	}
-	// Run again with the delivery profiles gone: nothing is deleted twice.
-	_, changed, err = run("")
-	if err != nil || strings.Contains(changed, "delete") || !strings.Contains(changed, "apply -f handover-state/clusterprofile-p.yaml") {
-		t.Errorf("a second run deletes nothing more (err %v):\n%s", err, changed)
+	// The copies applied are set aside, so a second run neither deletes
+	// nor applies anything: the live profile is live.
+	if aside, _ := filepath.Glob(filepath.Join(dir, "handover-state", "rolled-back-*", "*")); len(aside) != 3 {
+		t.Errorf("the profile, its .from and the ConfigMap are set aside: %v", aside)
+	}
+	out, changed, err = run("")
+	if err != nil || changed != "" || !strings.Contains(out, "p was not handed over: it is still live") {
+		t.Errorf("a second run changes nothing (err %v):\n%s\nkubectl changed:\n%s", err, out, changed)
 	}
 
 	// With the management record delivered from ConfigHub, its root profile

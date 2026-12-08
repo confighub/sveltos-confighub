@@ -438,7 +438,8 @@ server reports the same way; that was not part of the measurement.
 
 Until then your live profiles keep managing everything. `handover.sh` sets
 each live profile to `stopMatchingBehavior: LeavePolicies`, so deleting it
-leaves everything in place, and deletes it; a profile another live profile
+leaves everything in place, waits until Sveltos has taken that up on each of
+its clusters, and deletes it; a profile another live profile
 depends on goes after it, since Sveltos holds its deletion until the
 dependent is gone. Then it applies the delivery profiles, which adopt what
 is there. No object ever has two profiles managing it. Do not delete a live
@@ -489,8 +490,8 @@ Removing it without step 1 would withdraw its add-ons from every cluster.
 Before `handover.sh` changes a live profile, it saves it in
 `onboard/handover-state/`, as it was, and so each ConfigMap of policies the
 profile reads. It logs each step there too, in `handover.log`. A run that
-stopped part-way keeps the copies it made before changing anything; a fresh
-export makes fresh ones.
+stopped part-way keeps the copy it made before it set the profile to
+`LeavePolicies`; otherwise each run saves afresh.
 
 `rollback.sh` hands back from those copies, the handover the other way
 round:
@@ -500,13 +501,21 @@ MGMT_CONTEXT=<kubectl context of your management cluster> bash onboard/rollback.
 ```
 
 1. It sets each delivery profile to `stopMatchingBehavior: LeavePolicies`,
-   and deletes it. Everything it delivered stays in place.
-2. It puts back each saved ConfigMap of policies that is gone.
+   waits until Sveltos has taken that up on each of its clusters, and
+   deletes it. Everything it delivered stays in place.
+2. It puts back each saved ConfigMap of policies that is gone, such as one
+   you deleted once the handover was done.
 3. It applies each saved live profile, which takes up what is there.
 
-No object has two profiles managing it at any point. ConfigHub keeps the
-variants. The live profiles are new objects now, so to hand over again,
-export, plan and apply again, then run `handover.sh`.
+Each delivery profile is gone before a live profile comes back, so no
+object has two profiles managing it. If Sveltos has not taken up
+`LeavePolicies` on a profile's clusters within two minutes, either script
+stops rather than delete it; run it again once it has. Each copy
+`rollback.sh` applies is moved aside, into
+`handover-state/rolled-back-<time>/`, so running it again changes nothing.
+
+ConfigHub keeps the variants. The live profiles are new objects now, so to
+hand over again, export, plan and apply again, then run `handover.sh`.
 
 Go back while Helm still records each release on the clusters: Sveltos
 then takes each release up as Helm recorded it. Once you have removed that
@@ -519,12 +528,13 @@ record, and its root profile would apply them again once deleted, so
 `rollback.sh` stops before changing anything.
 
 Measured on kind with Sveltos v1.16.1, with a podinfo chart a live profile
-installed on two clusters, twice over: handed over, then rolled back, with
-the variants served from a local registry in place of ConfigHub and the
-comparison with Helm's record left out. Through both, every pod kept its
-UID, and each Helm release stayed at revision 1: Sveltos took it up again
-without an upgrade
+installed on two clusters: handed over, then rolled back, twice, with the
+variants served from a local registry in place of ConfigHub and the
+comparison with Helm's record left out. Through both cycles every pod kept
+its UID, and each Helm release stayed at revision 1: Sveltos took it up
+again without an upgrade
 ([rollback-2026-12-08.log](../../examples/onboard/rollback-2026-12-08.log)).
+The profile read no ConfigMap of policies, so step 2 was not part of it.
 
 ## Kyverno policies, and other `policyRefs`
 
