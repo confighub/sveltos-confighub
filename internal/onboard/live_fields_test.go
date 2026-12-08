@@ -8,10 +8,11 @@ import (
 
 // TestFieldOwnersLive runs the --fields check against a real cluster: set
 // CUB_SVELTOS_LIVE_KUBECONFIG to a kubeconfig for a throwaway cluster (kind
-// will do). It installs two objects in a namespace of its own as Helm's field
-// manager, changes three fields by hand, dry-run applies the objects as
-// released, and expects exactly those fields, each with who set it. It
-// deletes the namespace when it ends.
+// will do). It applies objects in a namespace of its own as field manager
+// helm, changes four fields by hand, dry-run applies the objects as
+// released, and expects exactly those fields, each with who set it: not a
+// cpu request written another way, nor a Secret written with stringData and
+// left alone. It deletes the namespace when it ends.
 func TestFieldOwnersLive(t *testing.T) {
 	kubeconfig := os.Getenv("CUB_SVELTOS_LIVE_KUBECONFIG")
 	if kubeconfig == "" {
@@ -63,6 +64,18 @@ kind: ConfigMap
 metadata:
   name: untouched
 data: {b: "2"}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: creds
+stringData: {password: released-value}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: same
+stringData: {token: unchanged}
 `
 	k("", "create", "namespace", ns)
 	t.Cleanup(func() { RunCombined("kubectl", "--kubeconfig", kubeconfig, "delete", "namespace", ns, "--wait=false") })
@@ -70,6 +83,7 @@ data: {b: "2"}
 	k("", "-n", ns, "scale", "deployment", "web", "--replicas=3")
 	k("", "-n", ns, "set", "env", "deployment/web", "MODE=loud")
 	k("", "-n", ns, "patch", "configmap", "settings", "--type", "merge", "-p", `{"data":{"a":"2"}}`, "--field-manager=kubectl-edit")
+	k("", "-n", ns, "patch", "secret", "creds", "--type", "merge", "-p", `{"stringData":{"password":"set-by-hand"}}`, "--field-manager=kubectl-edit")
 
 	owned, unchecked, err := fieldOwners(RunCombined, kubeconfig, []byte(released), ns)
 	if err != nil {
@@ -79,6 +93,7 @@ data: {b: "2"}
 		"Deployment web: .spec.replicas is 3, set by kubectl (scale), and would be 1",
 		`Deployment web: .spec.template.spec.containers[name="web"].env[name="MODE"].value is loud, set by kubectl-set, and would be quiet`,
 		"ConfigMap settings: .data.a is 2, set by kubectl-edit, and would be 1",
+		"Secret creds: .data.password differs, set by kubectl-edit (its values are not shown)",
 	}
 	if strings.Join(owned, "\n") != strings.Join(want, "\n") || len(unchecked) != 0 {
 		// The cpu request, "0.1" as released and "100m" as the server

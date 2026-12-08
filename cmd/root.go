@@ -288,10 +288,13 @@ Guide: https://github.com/confighub/sveltos-confighub/blob/main/docs/user/onboar
 					fmt.Fprintf(w, "  - %s\n", o)
 				}
 			}
-			for _, u := range r.Unchecked {
-				fmt.Fprintf(w, "  (not checked, the cluster refused a dry run: %s)\n", u)
+			if len(r.Unchecked) > 0 {
+				fmt.Fprintf(w, "%s %s: the cluster refused a dry run of what the handover would apply, so the delivery profile may fail there too:\n", lc.Cluster, lc.Release)
+				for _, u := range r.Unchecked {
+					fmt.Fprintf(w, "  - %s\n", u)
+				}
 			}
-			if len(r.Comparison.Differences) > 0 || len(r.Owned) > 0 {
+			if len(r.Comparison.Differences) > 0 || len(r.Owned) > 0 || len(r.Unchecked) > 0 {
 				return errProblems{}
 			}
 			return nil

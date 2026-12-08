@@ -399,9 +399,12 @@ eu-central-prod1 web: the handover would change fields set on the cluster, which
 ```
 
 A value written another way but equal, such as a cpu request released as
-`0.1` that the cluster holds as `100m`, is not named. An object the
-cluster refuses even in a dry run, say a webhook denies it, is named as not
-checked, with the cluster's reason.
+`0.1` that the cluster holds as `100m`, is not named. A Secret is compared
+key by key with the values on the cluster, and a key that differs is named,
+with who set it, never with its values. An object the cluster refuses even in a dry
+run, say a webhook denies it or a field cannot change, is named with the
+cluster's reason, and stops the handover as well: the delivery profile
+would likely be refused the same way.
 
 Find out why first. To hand over anyway, and let the delivery profiles make
 those changes, run it with `ACCEPT_DIFFERENCES=yes`.
@@ -418,10 +421,13 @@ Measured on kind, against a chart Sveltos installed through Helm:
 - the same values compared the same;
 - a changed replica count was named, and so was a changed chart version.
 
-Measured on kind with Kubernetes v1.35, with objects applied under Helm's
-field manager, then changed by `kubectl scale`, `kubectl set env` and a
-merge patch: the dry run named those three fields and their managers, and
-did not name a cpu request written `0.1`.
+Measured on kind with Kubernetes v1.35, with objects applied server-side
+as field manager `helm`, then changed by `kubectl scale`, `kubectl set env`
+and a merge patch: the dry run named those three fields and their managers,
+did not name a cpu request written `0.1`, named a Secret's changed key
+without its values, and did not name a Secret written with `stringData` and
+left alone. Helm itself writes with a client-side update, which the
+server reports the same way; that was not part of the measurement.
 
 Until then your live profiles keep managing everything. `handover.sh` sets
 each live profile to `stopMatchingBehavior: LeavePolicies`, so deleting it

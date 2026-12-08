@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -153,6 +154,17 @@ func fieldOwners(apply Runner, kubeconfig string, stored []byte, releaseNamespac
 		if namespace != "" {
 			label = kind + " " + namespace + "/" + name
 		}
+		// A Secret's values are compared key by key, below: the server
+		// never stores stringData, so an apply that states it conflicts
+		// with whoever wrote it first, changed or not.
+		var secret map[string]string
+		if kind == "Secret" {
+			if secret, err = secretValues(v); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", label, err)
+			}
+			delete(v, "data")
+			delete(v, "stringData")
+		}
 		doc, err := yaml.Marshal(v)
 		if err != nil {
 			return nil, nil, err
@@ -188,6 +200,13 @@ func fieldOwners(apply Runner, kubeconfig string, stored []byte, releaseNamespac
 		var changed []string
 		if len(conflicts) > 0 {
 			changed = changedFields(kubectl, dryRun, conflicts)
+		}
+		if secret != nil && (runErr == nil || len(conflicts) > 0) {
+			if diffs, err := secretChanges(kubectl, secret); err != nil {
+				unchecked = append(unchecked, label+": "+err.Error())
+			} else {
+				changed = append(changed, diffs...)
+			}
 		}
 		os.Remove(f.Name())
 		if runErr != nil && len(conflicts) == 0 {
@@ -240,6 +259,87 @@ func changedFields(kubectl func(...string) ([]byte, error), dryRun []string, con
 	return changed
 }
 
+// secretValues are the values a released Secret states, by key: data
+// decoded, and stringData, which wins, as the server merges them.
+func secretValues(v map[string]any) (map[string]string, error) {
+	values := map[string]string{}
+	data, _ := v["data"].(map[string]any)
+	for k, d := range data {
+		s, _ := d.(string)
+		b, err := base64.StdEncoding.DecodeString(s)
+		if err != nil {
+			return nil, fmt.Errorf("data.%s is not base64", k)
+		}
+		values[k] = string(b)
+	}
+	stringData, _ := v["stringData"].(map[string]any)
+	for k, d := range stringData {
+		values[k] = fmt.Sprint(d)
+	}
+	return values, nil
+}
+
+// secretChanges names each key of the Secret whose value on the cluster
+// differs from the released one, with who set it, and never the values. A
+// Secret not on the cluster yet has none.
+func secretChanges(kubectl func(...string) ([]byte, error), released map[string]string) ([]string, error) {
+	out, err := kubectl("get", "-o", "json", "--show-managed-fields")
+	if err != nil {
+		if bytes.Contains(out, []byte("NotFound")) {
+			return nil, nil
+		}
+		return nil, errors.New(firstLine(string(out)))
+	}
+	var live struct {
+		Data     map[string]string `json:"data"`
+		Metadata struct {
+			ManagedFields []struct {
+				Manager  string                    `json:"manager"`
+				FieldsV1 map[string]map[string]any `json:"fieldsV1"`
+			} `json:"managedFields"`
+		} `json:"metadata"`
+	}
+	if err := decodeObject(out, &live); err != nil {
+		return nil, err
+	}
+	keys := make([]string, 0, len(released))
+	for k := range released {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var changes []string
+	for _, k := range keys {
+		b, ok := live.Data[k]
+		value, err := base64.StdEncoding.DecodeString(b)
+		if ok && err == nil && string(value) == released[k] {
+			continue
+		}
+		if !ok {
+			changes = append(changes, fmt.Sprintf(".data.%s is not on the cluster, and would be added", k))
+			continue
+		}
+		// Whoever owns the key in data set the value there; an owner of it
+		// in stringData, which the server never stores, only if none does.
+		var by, viaStringData []string
+		for _, m := range live.Metadata.ManagedFields {
+			if _, d := m.FieldsV1["f:data"]["f:"+k]; d {
+				by = append(by, m.Manager)
+			} else if _, s := m.FieldsV1["f:stringData"]["f:"+k]; s {
+				viaStringData = append(viaStringData, m.Manager)
+			}
+		}
+		if len(by) == 0 {
+			by = viaStringData
+		}
+		line := fmt.Sprintf(".data.%s differs", k)
+		if len(by) > 0 {
+			line += ", set by " + strings.Join(by, " or ")
+		}
+		changes = append(changes, line+" (its values are not shown)")
+	}
+	return changes, nil
+}
+
 // fieldShown shows a field's value in a line: a string or number as it is,
 // a map or list as JSON, either cut to 40 characters.
 func fieldShown(v any, found bool) string {
@@ -259,10 +359,13 @@ func fieldShown(v any, found bool) string {
 }
 
 // decodeObject decodes the JSON object kubectl printed, past any warning
-// printed before it.
+// printed before it: the object starts on a line of its own.
 func decodeObject(out []byte, v any) error {
-	i := bytes.IndexByte(out, '{')
-	if i < 0 {
+	i := 0
+	if !bytes.HasPrefix(out, []byte("{")) {
+		i = bytes.Index(out, []byte("\n{")) + 1
+	}
+	if i == 0 && !bytes.HasPrefix(out, []byte("{")) {
 		return errors.New("no object")
 	}
 	return json.NewDecoder(bytes.NewReader(out[i:])).Decode(v)
