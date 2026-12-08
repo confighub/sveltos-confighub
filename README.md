@@ -71,7 +71,7 @@ plugin installation stays CLI-only.
 | Command | What it does |
 | --- | --- |
 | `cub sveltos plan` | Reads your Sveltos ClusterProfiles and clusters, and shows what ConfigHub would hold. **Changes nothing**, and needs no cluster. It works without an account; signed in, it asks ConfigHub which registry Sveltos fetches from. |
-| `cub sveltos apply` | Writes the plan out as files and a script, `apply.sh`, for you to read and then run. Writes `handover.sh` too, if your profiles are live. With `--management-release`, the management cluster takes its delivery profiles from ConfigHub through one root profile, as Argo CD's app of apps does. |
+| `cub sveltos apply` | Writes the plan out as files and a script, `apply.sh`, for you to read and then run. Writes `handover.sh` and `rollback.sh` too, if your profiles are live. With `--management-release`, the management cluster takes its delivery profiles from ConfigHub through one root profile, as Argo CD's app of apps does. |
 | `cub sveltos compare` | Checks that what ConfigHub will deliver to a cluster is exactly what Helm installed there, and with `--fields` names each field someone set on the cluster since. `handover.sh` runs it for you. |
 | `cub sveltos status` | Tells ConfigHub what Sveltos delivered to each cluster: synced, healthy, and which release it runs. |
 | `cub sveltos facts` | Stores each cluster's facts on its Target: Kubernetes version, CRDs, storage and ingress classes. `apply.sh` runs it for you. |
@@ -119,7 +119,9 @@ MGMT_CONTEXT=<your management cluster context> bash onboard/handover.sh   # if y
 The handover moves each cluster over to ConfigHub with nothing reinstalled.
 Before it changes anything, it checks that your profiles are still what you
 exported, and that each cluster runs exactly what ConfigHub will deliver. If
-not, it stops and says why.
+not, it stops and says why. It saves what it changes, and `rollback.sh`
+hands back from that, again with nothing reinstalled ([Going
+back](docs/user/onboard-your-sveltos-fleet.md#going-back)).
 
 ![Before and after the handover: one label-selector profile installing Kyverno on three clusters becomes a ConfigHub base with one variant per cluster, delivered by one Sveltos delivery profile per variant to the same clusters, with nothing reinstalled](docs/images/sveltos/sveltos-handover-before-after.svg)
 

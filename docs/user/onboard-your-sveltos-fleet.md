@@ -355,7 +355,8 @@ Measured on the Meridian slice
 ## If your profiles are live
 
 If you exported from a live management cluster, the plan says which profiles
-are live, and `apply` also writes `handover.sh`. `apply.sh` then leaves those
+are live, and `apply` also writes `handover.sh`, and `rollback.sh` to go
+back. `apply.sh` then leaves those
 profiles' delivery profiles for `handover.sh`. Run it after `apply.sh`:
 
 ```bash
@@ -482,6 +483,48 @@ where it comes from instead:
    profiles.
 
 Removing it without step 1 would withdraw its add-ons from every cluster.
+
+### Going back
+
+Before `handover.sh` changes a live profile, it saves it in
+`onboard/handover-state/`, as it was, and so each ConfigMap of policies the
+profile reads. It logs each step there too, in `handover.log`. A run that
+stopped part-way keeps the copies it made before changing anything; a fresh
+export makes fresh ones.
+
+`rollback.sh` hands back from those copies, the handover the other way
+round:
+
+```bash
+MGMT_CONTEXT=<kubectl context of your management cluster> bash onboard/rollback.sh
+```
+
+1. It sets each delivery profile to `stopMatchingBehavior: LeavePolicies`,
+   and deletes it. Everything it delivered stays in place.
+2. It puts back each saved ConfigMap of policies that is gone.
+3. It applies each saved live profile, which takes up what is there.
+
+No object has two profiles managing it at any point. ConfigHub keeps the
+variants. The live profiles are new objects now, so to hand over again,
+export, plan and apply again, then run `handover.sh`.
+
+Go back while Helm still records each release on the clusters: Sveltos
+then takes each release up as Helm recorded it. Once you have removed that
+record, as `handover.sh` suggests when the handover is settled, Helm has
+no release to take up, and going back from there has not been tried.
+
+`rollback.sh` goes back only from delivery profiles applied with `kubectl`.
+With `--management-release`, the delivery profiles are in the management
+record, and its root profile would apply them again once deleted, so
+`rollback.sh` stops before changing anything.
+
+Measured on kind with Sveltos v1.16.1, with a podinfo chart a live profile
+installed on two clusters, twice over: handed over, then rolled back, with
+the variants served from a local registry in place of ConfigHub and the
+comparison with Helm's record left out. Through both, every pod kept its
+UID, and each Helm release stayed at revision 1: Sveltos took it up again
+without an upgrade
+([rollback-2026-12-08.log](../../examples/onboard/rollback-2026-12-08.log)).
 
 ## Kyverno policies, and other `policyRefs`
 

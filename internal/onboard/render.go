@@ -731,6 +731,10 @@ func HandoverScript(plan *Plan) string {
 		"# reaches the clusters planned. If one has changed, what ConfigHub holds",
 		"# may not be what runs, and the delivery profiles would change the",
 		"# clusters to match it; so it stops, and asks for a fresh export.",
+		"#",
+		"# Before it changes a live profile, or anything that profile reads, it",
+		"# saves it in handover-state/, and it logs each step in",
+		"# handover-state/handover.log. rollback.sh hands back from that copy.",
 		"set -euo pipefail",
 		`cd "$(dirname "$0")"`,
 		`k() { kubectl ${MGMT_CONTEXT:+--context "$MGMT_CONTEXT"} "$@"; }`,
@@ -831,6 +835,13 @@ func HandoverScript(plan *Plan) string {
 		L = append(L, compares...)
 		L = append(L, `[ -z "$differs" ] || [ "${ACCEPT_DIFFERENCES:-}" = yes ] || fail "what ConfigHub releases is not shown to be what Helm installed, or someone has set fields on the cluster since, as above, so the handover could change those clusters. Find out why first: a chart that branches on the cluster's Kubernetes version or APIs, or reads it with lookup, renders differently; a field set by hand, an operator or an autoscaler is put back by the delivery profile. To hand over anyway, and let the delivery profiles make any such changes: ACCEPT_DIFFERENCES=yes bash handover.sh"`)
 	}
+	L = append(append(L, ""), stateHelpers...)
+	for _, p := range live {
+		for _, d := range p.PolicyMaps {
+			meta := obj(d.Value["metadata"])
+			L = append(L, line("save", "configmap", str(meta["name"]), "resourceVersion "+str(meta["resourceVersion"]), str(meta["namespace"])))
+		}
+	}
 	type handover struct{ member Member }
 	var pending []handover
 	for _, p := range live {
@@ -865,14 +876,17 @@ func HandoverScript(plan *Plan) string {
 			fmt.Sprintf("if ! k get clusterprofile %s >/dev/null 2>&1; then", m.Name),
 			"  echo "+q(m.Name+" is already gone"),
 			"else",
+			"  "+line("save", "clusterprofile", m.Name, "uid "+m.UID+" generation "+m.Generation),
+			fmt.Sprintf(`  log "%s: stopMatchingBehavior $(k get clusterprofile %s -o jsonpath='{.spec.stopMatchingBehavior}'), set to LeavePolicies"`, m.Name, m.Name),
 			fmt.Sprintf(`  k patch clusterprofile %s --type merge -p '{"spec":{"stopMatchingBehavior":"LeavePolicies"}}'`, m.Name),
 			"  sleep 20",
 			fmt.Sprintf("  k delete clusterprofile %s --wait=true", m.Name),
+			fmt.Sprintf(`  log "%s: deleted, leaving everything it deployed in place"`, m.Name),
 			"fi")
 	}
 	L = append(L, "", "echo "+q("== the delivery profiles"))
 	for _, p := range live {
-		L = append(L, line("k", "apply", "-f", "management/"+p.Name+".yaml"))
+		L = append(L, line("k", "apply", "-f", "management/"+p.Name+".yaml"), "log "+q("applied the delivery profiles in management/"+p.Name+".yaml"))
 		if m := plan.Management; m != nil {
 			for _, b := range m.ByProfile {
 				if b.Profile == p.Name && len(b.Health) > 0 {
@@ -920,8 +934,133 @@ func HandoverScript(plan *Plan) string {
 	}
 	L = append(L, "", "echo",
 		`echo "Done. Each delivery profile reports Provisioned within a minute:"`,
-		`echo "  kubectl get clustersummaries -A"`)
+		`echo "  kubectl get clustersummaries -A"`,
+		`echo "To hand back to the live profiles saved in handover-state/, without reinstalling anything: bash rollback.sh"`)
 	return strings.Join(L, "\n") + "\n"
+}
+
+// RollbackScript hands each live profile's add-ons back from the delivery
+// profiles to the live profile handover.sh saved, the handover the other way
+// round: each delivery profile is set to LeavePolicies and deleted, then each
+// saved live profile is applied, and adopts what is there. Measured on kind
+// with Sveltos v1.16.1: no pod was replaced, and Sveltos took each Helm
+// release up at the revision it had.
+func RollbackScript(plan *Plan) string {
+	var names, delivery []string
+	var members []Member
+	for _, p := range plan.Profiles {
+		if !p.Live {
+			continue
+		}
+		for _, m := range p.Members {
+			if m.Live {
+				names = append(names, m.Name)
+				members = append(members, m)
+			}
+		}
+		if m := plan.Management; m != nil {
+			for _, b := range m.ByProfile {
+				if b.Profile != p.Name {
+					continue
+				}
+				for _, d := range b.Profiles {
+					if n := mapGet(mapGet(d, "metadata"), "name"); n != nil {
+						delivery = append(delivery, n.Value)
+					}
+				}
+			}
+		}
+	}
+	L := []string{
+		"#!/usr/bin/env bash",
+		fmt.Sprintf("# Hand %s back from the delivery profiles to the live profiles", strings.Join(names, ", ")),
+		"# handover.sh saved in handover-state/, without reinstalling anything:",
+		"#",
+		"#   MGMT_CONTEXT=<kubectl context of your management cluster> bash rollback.sh",
+		"#",
+		"# It sets each delivery profile to LeavePolicies, so deleting it leaves what",
+		"# it deployed in place, and deletes it. Then it puts back each ConfigMap of",
+		"# policies that is gone, and applies each saved live profile, which adopts",
+		"# what is there. So no object ever has two profiles managing it.",
+		"#",
+		"# Go back while Helm still records each release on the clusters: Sveltos",
+		"# then takes each release up as Helm recorded it, at the same revision.",
+		"# Once that record is removed, as handover.sh suggests when the handover",
+		"# is settled, Helm has no release to take up; going back from there has",
+		"# not been tried.",
+		"set -euo pipefail",
+		`cd "$(dirname "$0")"`,
+		`k() { kubectl ${MGMT_CONTEXT:+--context "$MGMT_CONTEXT"} "$@"; }`,
+		`fail() { echo "rollback.sh: $*" >&2; exit 1; }`,
+		`log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "rollback: $*" >> handover-state/handover.log; }`,
+	}
+	if m := plan.Management; m != nil && m.Root != nil {
+		L = append(L, "fail "+q(fmt.Sprintf("the delivery profiles are in the management record that ConfigHub releases to %s, and its root profile would apply them again once deleted. rollback.sh goes back only from delivery profiles applied with kubectl.", m.Space)))
+	}
+	L = append(L, "", "echo "+q("== what handover.sh saved"))
+	for _, m := range members {
+		L = append(L, fmt.Sprintf("[ -s handover-state/clusterprofile-%s.yaml ] || k get clusterprofile %s >/dev/null 2>&1 || fail %s", m.Name, m.Name,
+			q(fmt.Sprintf("%s is gone and handover-state/clusterprofile-%s.yaml is not here, so there is nothing to apply again: run rollback.sh from the directory handover.sh ran in", m.Name, m.Name))))
+	}
+	L = append(L, "", "echo "+q("== the delivery profiles step aside"), "stepped=")
+	for _, d := range delivery {
+		L = append(L,
+			fmt.Sprintf("if k get clusterprofile %s >/dev/null 2>&1; then", d),
+			fmt.Sprintf(`  k patch clusterprofile %s --type merge -p '{"spec":{"stopMatchingBehavior":"LeavePolicies"}}'`, d),
+			"  log "+q(d+": set to LeavePolicies"),
+			"  stepped=1",
+			"fi")
+	}
+	L = append(L, `[ -z "$stepped" ] || sleep 20`)
+	for _, d := range delivery {
+		L = append(L,
+			fmt.Sprintf("if k get clusterprofile %s >/dev/null 2>&1; then", d),
+			fmt.Sprintf("  k delete clusterprofile %s --wait=true", d),
+			"  log "+q(d+": deleted, leaving everything it deployed in place"),
+			"fi")
+	}
+	L = append(L, "", "echo "+q("== the live profiles, as they were"),
+		"for f in handover-state/configmap-*.yaml; do",
+		`  [ -s "$f" ] || continue`,
+		`  if ! k get -f "$f" >/dev/null 2>&1; then k create -f "$f"; log "put back the ConfigMap in $f"; fi`,
+		"done")
+	for _, m := range members {
+		f := "handover-state/clusterprofile-" + m.Name + ".yaml"
+		L = append(L,
+			fmt.Sprintf("if [ -s %s ]; then", f),
+			"  "+line("k", "apply", "-f", f),
+			"  log "+q("applied "+m.Name+" as handover.sh saved it"),
+			"else",
+			"  echo "+q(m.Name+" was not handed over: it is still live"),
+			"fi")
+	}
+	L = append(L, "", "echo",
+		`echo "Done. Each live profile reports Provisioned within a minute:"`,
+		`echo "  kubectl get clustersummaries -A"`,
+		`echo "ConfigHub keeps the variants. The live profiles are new objects now, so to hand over again, export, plan and apply again, then run handover.sh."`)
+	return strings.Join(L, "\n") + "\n"
+}
+
+// stateHelpers are handover.sh's log and save: the record rollback.sh hands
+// back from.
+var stateHelpers = []string{
+	"# What the handover changes, and the copies it hands back from.",
+	`mkdir -p handover-state`,
+	`log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> handover-state/handover.log; }`,
+	"# save <kind> <name> <as exported> [namespace]: keep the object as it is now",
+	"# in handover-state/, without what the server sets. A copy made of the",
+	"# object as exported is kept: a run that stopped part-way keeps the copy",
+	"# made before anything changed, and a fresh export makes a fresh copy.",
+	"# kubectl prints the fields sorted, so status comes last.",
+	`save() {`,
+	`  local file=handover-state/$1-${4:+$4-}$2.yaml`,
+	`  [ -s "$file" ] && [ "$(cat "$file.from" 2>/dev/null)" = "$3" ] && return 0`,
+	`  k get "$1" "$2" ${4:+-n "$4"} -o yaml | sed -e '/^  creationTimestamp:/d' -e '/^  generation:/d' -e '/^  resourceVersion:/d' -e '/^  uid:/d' -e '/^status:/,$d' > "$file.tmp"`,
+	`  [ -s "$file.tmp" ] || fail "could not save $1 $2 in handover-state/"`,
+	`  mv "$file.tmp" "$file"`,
+	`  printf '%s\n' "$3" > "$file.from"`,
+	`  log "$1 $2${4:+ in $4}: saved as $file"`,
+	`}`,
 }
 
 // recordHelpers marks where apply.sh defines record and publish_record, which

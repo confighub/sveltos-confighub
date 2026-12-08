@@ -36,6 +36,15 @@ walkthrough.
   cluster in seconds rather than at the next fetch, within a minute. The
   mark only speeds delivery up: if it cannot be set, the script says so
   and goes on (#77).
+- **A way back from the handover** (#89). `handover.sh` saves each live
+  profile, and each ConfigMap of policies it reads, in `handover-state/`
+  before changing it, and logs each step in `handover-state/handover.log`.
+  The new `rollback.sh` sets each delivery profile to `LeavePolicies`,
+  deletes it, and applies the saved live profiles, which take up what is
+  there. On kind, through a handover and a rollback done twice, no pod was
+  replaced and Helm's release stayed at its revision. With
+  `--management-release` it stops: the root profile would apply the
+  delivery profiles again.
 - `cub sveltos compare --fields` dry-runs each released object on the
   cluster as a server-side apply under its own field manager, and names
   each field the handover would take from someone else, with its value
