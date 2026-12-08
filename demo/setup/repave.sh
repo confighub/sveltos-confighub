@@ -9,7 +9,7 @@
 #   source demo/env.sh && bash $DEMO/setup/repave.sh prod-us-2           one cluster
 #   source demo/env.sh && bash $DEMO/setup/repave.sh --redeliver prod    and ask Sveltos to deliver again
 #
-# Without --redeliver, Sveltos v1.16.0 does not know a cluster is new: it keeps
+# Without --redeliver, Sveltos (measured on v1.16.0) does not know a cluster is new: it keeps
 # its record that every profile was delivered, and delivers nothing. With it,
 # the job registers each rebuilt cluster as a new one (its SveltosCluster made
 # again), so that record fails and Sveltos delivers everything again. It writes

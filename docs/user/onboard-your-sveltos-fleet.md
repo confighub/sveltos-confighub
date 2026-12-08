@@ -23,7 +23,12 @@ nothing reinstalled.
 
 You need the `cub` CLI, v0.8.13 or newer, logged in to your ConfigHub organization
 (`cub auth login`), `kubectl` access to your management cluster, which must
-run Sveltos v1.14.0 or newer, the plugin, and [Helm](https://helm.sh/docs/intro/install/) v3 or v4:
+run Sveltos v1.14.0 or newer, the plugin, and [Helm](https://helm.sh/docs/intro/install/) v3 or v4.
+Sveltos v1.16.1 or newer is better: before it, a namespaced Profile can read
+ConfigMaps and Secrets in other namespaces
+([GHSA-p45x-hwmp-fvrj](https://github.com/projectsveltos/addon-controller/security/advisories/GHSA-p45x-hwmp-fvrj)).
+`apply.sh` notes an older one and goes on, since the ClusterProfiles it writes
+are not affected.
 
 ```bash
 cub plugin install confighub/sveltos-confighub

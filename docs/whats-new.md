@@ -27,6 +27,16 @@ workers.
 The [onboarding guide](user/onboard-your-sveltos-fleet.md) is the full
 walkthrough.
 
+## Unreleased
+
+- `apply.sh` notes when the management cluster runs an addon controller older
+  than Sveltos v1.16.1, which fixes a namespaced Profile reading other
+  namespaces (GHSA-p45x-hwmp-fvrj). It goes on: the ClusterProfiles it writes
+  are not affected.
+- The demo and the examples install Sveltos v1.16.1: v1.16.0's manifest with
+  the addon controller at v1.16.1, as Sveltos's Helm chart installs it. The
+  sveltos repository has no v1.16.1 manifest.
+
 ## 0.15.0, 2026-10-26
 
 **Sveltos pulls as a service account, not a worker.** ConfigHub is removing

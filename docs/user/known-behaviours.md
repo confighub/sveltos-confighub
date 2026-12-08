@@ -80,13 +80,13 @@ Measured on ConfigHub (v0.6.5 where a log records the version) and on kind with 
 
 **A custom resource listed before its CRD stops a fresh cluster.**
 - **What happens:** without `continueOnError`, Sveltos stops at the first object that fails, on every retry. NVIDIA's GPU operator chart does this.
-- **What to do:** delivery profiles set `continueOnError: true`. The Sveltos maintainers have made OCI delivery apply CRDs first, in the release after v1.15.0 ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
+- **What to do:** delivery profiles set `continueOnError: true`. The Sveltos maintainers have made OCI delivery apply CRDs first, in v1.16.0, the release after v1.15.0; we have not measured it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
 
 **A new release reaches a cluster within the fetch interval.**
-- **What happens:** delivery profiles fetch every minute. A redeploy annotation, `profile.projectsveltos.io/redeploy`, comes in the release after v1.15.0 ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
+- **What happens:** delivery profiles fetch every minute. A redeploy annotation, `profile.projectsveltos.io/redeploy`, came in v1.16.0, the release after v1.15.0; bumping it redelivered within about 10 seconds on the demo's fleet, and the delivery profiles do not use it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
 
 **A health check that never passes leaves the profile `Provisioning`.**
-- **What happens:** `maxConsecutiveFailures` will count health checks from the release after v1.15.0 ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
+- **What happens:** `maxConsecutiveFailures` counts health checks from v1.16.0, the release after v1.15.0, the Sveltos maintainers say; we have not measured it yet ([#77](https://github.com/confighub/sveltos-confighub/issues/77)).
 
 **Removing a profile withdraws what it deployed.**
 - **What happens:** that is the default `stopMatchingBehavior`.

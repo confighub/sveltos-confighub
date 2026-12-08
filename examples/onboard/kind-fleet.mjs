@@ -1,4 +1,4 @@
-// The example fleet on kind: a management cluster running stock Sveltos v1.15.0
+// The example fleet on kind: a management cluster running Sveltos v1.16.1
 // (which registers itself as mgmt/mgmt) and the three clusters my-fleet.yaml
 // describes, registered as SveltosClusters with its env and region labels.
 // --join registers a fourth, staging-us, the way a new cluster joins.
@@ -14,12 +14,15 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { parseDocs } from "../../scripts/lib/proof-common.mjs";
-import { manifestImages, preloadSveltosImages, writeDocuments } from "../../scripts/lib/per-cluster-fleet.mjs";
+import { manifestImages, preloadSveltosImages, withAddonController, writeDocuments } from "../../scripts/lib/per-cluster-fleet.mjs";
 
 const W = process.env.ONBOARD_DIR ?? join(tmpdir(), "sveltos-onboard");
-const VERSION = "v1.15.0";
+const VERSION = "v1.16.0";
 const MANIFEST_URL = `https://raw.githubusercontent.com/projectsveltos/sveltos/${VERSION}/manifest/manifest.yaml`;
-const MANIFEST_SHA = "ad80fa92a73b167e30df7a98cc0295acd3716b476dd0cc25859df3f45b69b4ce";
+const MANIFEST_SHA = "5381af32cf8d0ee7c9cf2d86f17d30826ae1344b9a65208fb614f94fd55fc303";
+// Sveltos v1.16.1: v1.16.0's manifest with the addon controller's security
+// fix, as its Helm chart installs it (see withAddonController).
+const ADDON_CONTROLLER = "docker.io/projectsveltos/addon-controller:v1.16.1";
 const MGMT = "ob-mgmt";
 const WORKLOADS = [
   { kind: "ob-staging-eu", name: "staging-eu", labels: { env: "staging", region: "eu" } },
@@ -65,16 +68,17 @@ for (const name of registerOnly ? [JOINER.kind] : [MGMT, ...WORKLOADS.map((w) =>
 
 if (!registerOnly) {
 log("fetching the Sveltos manifest");
-const manifest = run("curl", ["-fsSL", MANIFEST_URL]);
-const sha = createHash("sha256").update(manifest).digest("hex");
+const fetched = run("curl", ["-fsSL", MANIFEST_URL]);
+const sha = createHash("sha256").update(fetched).digest("hex");
 if (sha !== MANIFEST_SHA) throw new Error(`manifest sha ${sha} differs from the lock`);
+const manifest = withAddonController(fetched, VERSION, ADDON_CONTROLLER);
 
 log("preloading Sveltos images");
 preloadSveltosImages({
   clusters: [MGMT, ...WORKLOADS.map((w) => w.kind)],
   version: VERSION,
-  addonControllerImage: `docker.io/projectsveltos/addon-controller:${VERSION}`,
-  images: manifestImages(manifest),
+  addonControllerImage: ADDON_CONTROLLER,
+  images: manifestImages(fetched),
 });
 
 log("installing Sveltos");

@@ -185,6 +185,9 @@ version=${image##*:}
 if [ "$(printf '%s\n' v1.14.0 "$version" | sort -V | head -1)" != v1.14.0 ]; then
   echo "the management cluster runs addon-controller $version; ConfigHub's gateway serves gzipped layers, which Sveltos reads from v1.14.0"; exit 1
 fi
+if [ "$(printf '%s\n' v1.16.1 "$version" | sort -V | head -1)" != v1.16.1 ]; then
+  echo "note: addon-controller $version is older than v1.16.1, which stops a namespaced Profile reading other namespaces (GHSA-p45x-hwmp-fvrj); upgrade Sveltos when you can"
+fi
 
 step "1/6 One named Target per cluster, in sveltos-targets"
 cub space create sveltos-targets --allow-exists --quiet

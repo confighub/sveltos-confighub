@@ -146,7 +146,7 @@ handover, the gates, live status and each piece of outage 3 were last checked:
 | ConfigHub (hub.confighub.com) | server v0.9.5. The hosted server moves on: you get the version it runs |
 | `cub` | v0.9.0. v0.8.13 or newer is needed, for service accounts |
 | `cub sveltos` (this repository) | v0.15.0 or newer: from v0.15.0, Sveltos pulls releases as a service account |
-| Sveltos | v1.16.0, installed by the fleet script |
+| Sveltos | v1.16.1, installed by the fleet script: v1.16.0 with the addon controller's security fix, as Sveltos's Helm chart installs it. Outage 3 was measured on v1.16.0 |
 | kind | v0.31.0 with Kubernetes v1.35.0 nodes. Before v0.31, kind does not enforce NetworkPolicy, and outage 2 needs it |
 | Claude Code | 2.1.285, model `claude-opus-5-5` |
 | Helm, which renders the charts | v4.1.4 |
@@ -228,7 +228,7 @@ keeps the clusters and identities it finds, brings the rest up to date, and
 skips the shop once the fleet is onboarded. In order, it runs:
 
 ```bash
-node $DEMO/setup/kind-fleet.mjs             # chaos-mgmt and four workload clusters, Sveltos v1.16.0
+node $DEMO/setup/kind-fleet.mjs             # chaos-mgmt and four workload clusters, Sveltos v1.16.1
 bash $DEMO/setup/sandbox.sh                 # the policy sandbox: a kind cluster with Sveltos's CRDs and nothing running
 bash $DEMO/setup/setup-shop.sh              # the shop and Reloader, delivered by plain Sveltos
 bash $DEMO/setup/identities.sh              # devil, angel, reporter, milton; writes your user ID and Milton's

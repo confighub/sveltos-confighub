@@ -1,5 +1,5 @@
 // The fleet for "AI chaos in production" on kind, standing in for production:
-// a management cluster running stock Sveltos v1.16.0 (which registers itself
+// a management cluster running Sveltos v1.16.1 (which registers itself
 // as mgmt/mgmt) and four workload clusters registered as SveltosClusters with
 // env and region labels. region=us covers two of the four: half the fleet.
 //
@@ -19,12 +19,15 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { parseDocs } from "../../scripts/lib/proof-common.mjs";
-import { manifestImages, preloadSveltosImages, writeDocuments } from "../../scripts/lib/per-cluster-fleet.mjs";
+import { manifestImages, preloadSveltosImages, withAddonController, writeDocuments } from "../../scripts/lib/per-cluster-fleet.mjs";
 
 const W = process.env.AI_CHAOS_DIR ?? join(homedir(), "ai-chaos");
 const VERSION = "v1.16.0";
 const MANIFEST_URL = `https://raw.githubusercontent.com/projectsveltos/sveltos/${VERSION}/manifest/manifest.yaml`;
 const MANIFEST_SHA = "5381af32cf8d0ee7c9cf2d86f17d30826ae1344b9a65208fb614f94fd55fc303";
+// Sveltos v1.16.1: v1.16.0's manifest with the addon controller's security
+// fix, as its Helm chart installs it (see withAddonController).
+const ADDON_CONTROLLER = "docker.io/projectsveltos/addon-controller:v1.16.1";
 const MGMT = "chaos-mgmt";
 // name: [env, region]
 const FLEET = { staging: ["staging", "eu"], "prod-eu": ["prod", "eu"], "prod-us-1": ["prod", "us"], "prod-us-2": ["prod", "us"] };
@@ -70,7 +73,8 @@ let registered = existing.filter((n) => /^chaos-/.test(n) && n !== MGMT && FLEET
 // --repave deletes each named workload cluster and creates it again, empty: a
 // new node, a new API server and certificate authority, nothing installed.
 // Registering it again gives Sveltos the new address's credentials; what
-// Sveltos then delivers is all the cluster gets back. Sveltos v1.16.0 keeps its
+// Sveltos then delivers is all the cluster gets back. Sveltos (measured on
+// v1.16.0) keeps its
 // record that every profile was delivered, and delivers nothing, unless the
 // cluster is registered as a new one: --as-new deletes its SveltosCluster
 // first, so that record fails and Sveltos delivers again once the cluster is
@@ -115,16 +119,17 @@ for (const name of registerOnly ? [] : [MGMT, ...WORKLOADS.map((w) => w.kind)]) 
 
 if (!registerOnly) {
 log("fetching the Sveltos manifest");
-const manifest = run("curl", ["-fsSL", MANIFEST_URL]);
-const sha = createHash("sha256").update(manifest).digest("hex");
+const fetched = run("curl", ["-fsSL", MANIFEST_URL]);
+const sha = createHash("sha256").update(fetched).digest("hex");
 if (sha !== MANIFEST_SHA) throw new Error(`manifest sha ${sha} differs from the lock`);
+const manifest = withAddonController(fetched, VERSION, ADDON_CONTROLLER);
 
 log("preloading Sveltos images");
 preloadSveltosImages({
   clusters: [MGMT, ...WORKLOADS.map((w) => w.kind)],
   version: VERSION,
-  addonControllerImage: `docker.io/projectsveltos/addon-controller:${VERSION}`,
-  images: manifestImages(manifest),
+  addonControllerImage: ADDON_CONTROLLER,
+  images: manifestImages(fetched),
 });
 
 log("installing Sveltos");
