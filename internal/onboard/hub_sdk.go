@@ -568,7 +568,9 @@ func (h *SDKHub) ReleasedSpaces(prefix string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	where := fmt.Sprintf("Published = true AND Space.Slug LIKE '%s%%'", prefix)
+	// A Space given a release Target gets a first release with no units at
+	// once, since ConfigHub v0.11.33, and it releases nothing.
+	where := fmt.Sprintf("Published = true AND UnitCount > 0 AND Space.Slug LIKE '%s%%'", prefix)
 	res, err := c.API.ListAllReleasesWithResponse(ctx, &goclientnew.ListAllReleasesParams{Where: &where})
 	if cubapi.IsAPIError(err, res) {
 		return nil, cubapi.InterpretErrorGeneric(err, res)

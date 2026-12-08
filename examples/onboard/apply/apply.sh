@@ -30,7 +30,12 @@ step() { printf '\n== %s\n' "$*"; }
 # a new change order releases it. (The order's own stage cannot say this: an
 # order that carries no change for a freshly cloned variant is resolved
 # while that variant still waits for its first release.)
-released() { [ "$(cub release list --space "$1" -o 'jq=[.[] | select(.Release.Published)] | length')" -gt 0 ]; }
+# releases <Space>: how many published releases hold units. A Space given a
+# release Target gets a first release with none at once, since ConfigHub
+# v0.11.33 (cub variant create --target makes one), and it releases nothing,
+# so it is not counted. A release that holds no units has no UnitCount.
+releases() { cub release list --space "$1" -o 'jq=[.[] | select(.Release.Published and (.Release.UnitCount // 0) > 0)] | length'; }
+released() { [ "$(releases "$1")" -gt 0 ]; }
 rolled_out() { local s; for s in "$@"; do released "$s" || return 1; done; }
 # A class base takes its departures once, as a fresh clone (an empty
 # revision, then the clone), and they touch only their own fields and
@@ -112,7 +117,7 @@ publish() {
 # that fails, or any other refusal, such as an approval still to come, is not.
 refused_first() {
   local n state
-  n=$(cub release list --space "$1" -o 'jq=[.[] | select(.Release.Published)] | length') || return 1
+  n=$(releases "$1") || return 1
   [ "$n" = 0 ] || return 1
   state=$(cub changeorder get --space "${2%%/*}" "${2#*/}" -o 'jq=.ChangeOrder.State') || return 1
   [ "$(printf '%s' "$state" | tr -d '"')" = Released ]
@@ -123,7 +128,7 @@ refused_first() {
 # leave out the variant's units: after its onboarding baseline, for one.
 order_released() {
   local n id ids
-  n=$(cub release list --space "$1" -o 'jq=[.[] | select(.Release.Published)] | length') || return 1
+  n=$(releases "$1") || return 1
   case "$n" in ""|0) return 1 ;; esac
   id=$(cub space get "$1" -o jq=.Space.SpaceID | tr -d '"') || return 1
   ids=$(cub changeorder get --space "${2%%/*}" "${2#*/}" -o 'jq=(.ChangeOrder.ReleasedSpaceIDs // []) | join(" ")' | tr -d '"') || return 1

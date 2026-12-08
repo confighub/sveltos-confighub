@@ -177,8 +177,8 @@ func TestSDKHubQueries(t *testing.T) {
 	if err != nil || fmt.Sprint(released) != "[sveltos-a sveltos-b]" {
 		t.Errorf("each Space with a published release, once, in order: %v %v", released, err)
 	}
-	if q := last(got); q.path != "/api/release" || q.where != "Published = true AND Space.Slug LIKE 'sveltos-%'" {
-		t.Errorf("published releases of the plan's Spaces, across the organization: %+v", q)
+	if q := last(got); q.path != "/api/release" || q.where != "Published = true AND UnitCount > 0 AND Space.Slug LIKE 'sveltos-%'" {
+		t.Errorf("published releases that hold units, of the plan's Spaces, across the organization: %+v", q)
 	}
 
 	n, err := h.AttestationCount(orderID)

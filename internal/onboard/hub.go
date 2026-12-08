@@ -39,7 +39,7 @@ type Hub interface {
 	// is where ConfigHub's gates, change orders and UI read it.
 	SetLiveStatus(space string, release int, s LiveStatus) error
 	// ReleasedSpaces names the Spaces whose slug starts with prefix and that
-	// have a published release.
+	// have a published release that holds units.
 	ReleasedSpaces(prefix string) ([]string, error)
 
 	ChangeOrder(space, order string) (HubChangeOrder, error)
