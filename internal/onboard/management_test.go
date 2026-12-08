@@ -116,8 +116,19 @@ func TestUnitsTakeTheSpaceReleaseTarget(t *testing.T) {
 						t.Errorf("%s, %s, management release %v: a unit create names a Target: %s", name, script, release, l)
 					}
 				}
-				if first := strings.Index(text, "cub unit create --space sveltos-management"); script == "apply.sh" && first >= 0 && (target < 0 || target > first) {
-					t.Errorf("%s, apply.sh, management release %v: the management Space has its release Target before any unit is made in it", name, release)
+				if script != "apply.sh" {
+					continue
+				}
+				// Units are made in the management Space by a unit create
+				// naming it, or, with --management-release, by record. For
+				// live profiles, handover.sh makes the record's units, after
+				// apply.sh has run.
+				first := strings.Index(text, "cub unit create --space sveltos-management")
+				if release {
+					first = strings.Index(text, "\nrecord ")
+				}
+				if target < 0 || (first < 0 && name == "example") || (first >= 0 && target > first) {
+					t.Errorf("%s, apply.sh, management release %v: the management Space has its release Target (at %d) before any unit is made in it (at %d)", name, release, target, first)
 				}
 			}
 		}

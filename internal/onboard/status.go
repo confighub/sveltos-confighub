@@ -193,8 +193,10 @@ func publishedReleases(hub Hub, space string) ([]release, error) {
 	var releases []release
 	for _, r := range all {
 		// Only what ConfigHub serves, and its gate reads: published for the
-		// Target the Space releases to now.
-		if !r.Published || !r.Current || r.CreatedAt.IsZero() {
+		// Target the Space releases to now. A release that holds no units,
+		// such as the one a Space gets with its release Target, releases
+		// nothing, so Sveltos delivering it says nothing about the variant.
+		if !r.Published || !r.Current || r.CreatedAt.IsZero() || r.Units == 0 {
 			continue
 		}
 		releases = append(releases, release{num: r.Num, digest: r.Digest, createdAt: r.CreatedAt, live: r.Live})

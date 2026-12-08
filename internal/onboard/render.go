@@ -795,7 +795,10 @@ func HandoverScript(plan *Plan) string {
 		`released() {`,
 		`  local n`,
 		`  n=$(cub release list --space "$1" -o 'jq=[.[] | select(.Release.Published and (.Release.UnitCount // 0) > 0)] | length') || fail "could not read $1's releases, so nothing is handed over"`,
-		`  [ "${n:-0}" -gt 0 ] 2>/dev/null || fail "$1 has no release that holds its units, so its delivery profile would deliver nothing: run apply.sh first"`,
+		`  case "$n" in`,
+		`    ''|*[!0-9]*) fail "could not count $1's releases (cub said '$n'), so nothing is handed over" ;;`,
+		`    0) fail "$1 has no release that holds its units, so its delivery profile would deliver nothing: run apply.sh first" ;;`,
+		`  esac`,
 		`}`,
 		fmt.Sprintf(`found secret -n %s %s || fail "the gateway Secret is missing: run apply.sh first"`, secretNamespace, gatewaySecretName(plan.TargetsSpace)),
 	}

@@ -117,7 +117,7 @@ func TestReportStatus(t *testing.T) {
 	  {"metadata":{"name":"hand-made"},"spec":{"policyRefs":[{"kind":"ConfigMap","name":"x","namespace":"default"}]}}]}`
 	summaries := `{"items":[{"metadata":{"labels":{"projectsveltos.io/cluster-profile-name":"kyverno-prod-eu"}},"spec":{"clusterNamespace":"projectsveltos","clusterName":"prod-eu"},
 	  "status":{"featureSummaries":[{"featureID":"Resources","status":"Provisioned","lastAppliedTime":"` + later.Format(time.RFC3339) + `"}]}}]}`
-	releases := []HubRelease{{Num: 1, Published: true, Current: true, Digest: "sha256:one", CreatedAt: published}, {Num: 2, Current: true, Digest: "sha256:draft", CreatedAt: later}}
+	releases := []HubRelease{{Num: 1, Published: true, Current: true, Units: 2, Digest: "sha256:one", CreatedAt: published}, {Num: 2, Current: true, Units: 2, Digest: "sha256:draft", CreatedAt: later}}
 	watching := `{"items":[]}`
 	run := func(name string, args ...string) ([]byte, error) {
 		all := name + " " + strings.Join(args, " ")
@@ -243,7 +243,7 @@ func TestReportStatus(t *testing.T) {
 
 	// A release published for a Target the Space has since moved away from is
 	// not what ConfigHub serves or its gate reads, however new it is.
-	releases = append(releases, HubRelease{Num: 3, Published: true, Digest: "sha256:elsewhere", CreatedAt: later.Add(time.Minute)})
+	releases = append(releases, HubRelease{Num: 3, Published: true, Units: 2, Digest: "sha256:elsewhere", CreatedAt: later.Add(time.Minute)})
 	if reports, _ = ReportStatus(run, hub, opts); reports[0].Release != 2 {
 		t.Errorf("the reading stays on the newest release for the Space's own Target: %+v", reports[0])
 	}
@@ -253,6 +253,15 @@ func TestReportStatus(t *testing.T) {
 	n = len(writes)
 	if reports, err = ReportStatus(run, hub, opts); err != nil || reports[0].Wrote || reports[0].Why != "no release" || reports[0].Release != 0 || len(writes) != n {
 		t.Errorf("no published release: nothing is written, and it is no error: %+v %v", reports[0], err)
+	}
+
+	// The release a Space gets with its release Target, since ConfigHub
+	// v0.11.33, holds no units: Sveltos delivering it says nothing about the
+	// variant, so no reading is recorded on it.
+	releases = []HubRelease{{Num: 1, Published: true, Current: true, Digest: "sha256:empty", CreatedAt: published}}
+	n = len(writes)
+	if reports, err = ReportStatus(run, hub, opts); err != nil || reports[0].Wrote || reports[0].Why != "no release" || reports[0].Release != 0 || len(writes) != n {
+		t.Errorf("a release with no units is passed over: %+v %v", reports[0], err)
 	}
 }
 
@@ -284,7 +293,7 @@ func TestReportStatusCarriesOn(t *testing.T) {
 			if space == "a-gone" {
 				return nil, errors.New("space not found")
 			}
-			return []HubRelease{{Num: 1, Published: true, Current: true, Digest: "sha256:one", CreatedAt: published}}, nil
+			return []HubRelease{{Num: 1, Published: true, Current: true, Units: 2, Digest: "sha256:one", CreatedAt: published}}, nil
 		},
 		setLive: func(space string, release int, s LiveStatus) error {
 			if space == "b-denied" {

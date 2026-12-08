@@ -93,6 +93,10 @@ type HubRelease struct {
 	// newest published release that is.
 	Current   bool
 	CreatedAt time.Time
+	// Units is how many units the release holds. A Space given a release
+	// Target gets a release with none at once, since ConfigHub v0.11.33,
+	// and it releases nothing.
+	Units int
 	// Live is the live status the release holds, if a tool has reported on
 	// it.
 	Live *LiveStatus
