@@ -39,9 +39,11 @@ if [ -n "$spaces" ]; then
   read -r -p "Type delete to go on: " answer
   [ "$answer" = delete ] || { echo "nothing deleted in ConfigHub"; exit 1; }
   # Variants before class bases before bases; a Space something still depends
-  # on is retried on the next pass.
+  # on is retried on the next pass. Since ConfigHub v0.11.27 every released
+  # unit carries a delete gate, which --recursive stops at; --recursive-force
+  # deletes it anyway. The clusters went above, so nothing is left deployed.
   for pass in 1 2 3; do
-    for s in $spaces; do cub space delete "$s" --recursive --quiet 2>/dev/null && echo "deleted $s" || true; done
+    for s in $spaces; do cub space delete "$s" --recursive-force --quiet 2>/dev/null && echo "deleted $s" || true; done
     spaces=$(list)
     [ -n "$spaces" ] || break
   done

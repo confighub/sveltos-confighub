@@ -29,8 +29,8 @@ run Sveltos v1.14.0 or newer, the plugin, and [Helm](https://helm.sh/docs/intro/
 cub plugin install confighub/sveltos-confighub
 ```
 
-If you installed it before, `cub plugin upgrade sveltos-confighub` brings it
-up to date.
+If you installed it before, the same command brings it up to date with `cub`
+v0.11.33; with an older `cub`, run `cub plugin upgrade sveltos-confighub`.
 
 `cub sveltos` renders charts with Helm's own `helm template`, as `helm install`
 renders them for a default cluster, so a chart onboarded here holds the objects

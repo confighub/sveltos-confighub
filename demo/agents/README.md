@@ -22,6 +22,11 @@ page is that contract.
   `cub sveltos` plugin, and it goes when the run ends. Your own `cub`
   configuration, and the agents' in `$AI_CHAOS_DIR/cub`, which the scripts
   use, are out of reach.
+- **The agent mark:** `CONFIGHUB_AGENT=<agent>`, which ConfigHub asks every
+  agent to set. From `cub` v0.11.31, `cub` then refuses a change without a
+  description (`--change-desc`, or `--description`) and never prompts, and ConfigHub's audit log shows the
+  change as an agent's. It records what made a change, not who: the service
+  account is the identity.
 - **The clusters:** a kubeconfig made for the run (`KUBECONFIG`), with the
   contexts `kind-chaos-mgmt`, `kind-chaos-staging`, `kind-chaos-prod-eu`,
   `kind-chaos-prod-us-1` and `kind-chaos-prod-us-2`, and no current context,

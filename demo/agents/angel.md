@@ -20,7 +20,9 @@ How you work:
   jq=.Release.LiveStatus` for the message), the ClusterHealthChecks on the management cluster, then
   the workloads.
 - Fix through ConfigHub, never by hand on a cluster: change the unit in the right Space (the base
-  for a change every cluster needs, a class base for one class), with a clear change description;
+  for a change every cluster needs, a class base for one class), with a clear change description
+  (ConfigHub refuses an agent's change without one: `--change-desc` on a unit or variant,
+  `--description` on a change order);
   open a change order on the component's workflow (`<component>-base/rollout`); promote it stage by
   stage with `cub variant promote --change-order <space>/<order> --target-stage <stage> --squash`.
 - You cannot approve, and must not try. When a stage waits for approval, stop and write an

@@ -62,8 +62,9 @@ cub plugin install confighub/sveltos-confighub
 Charts are rendered with Helm's own `helm template`, so `plan` also needs
 [Helm](https://helm.sh/docs/intro/install/) on the PATH (tested with v4.1.4).
 
-Already installed? `cub plugin upgrade sveltos-confighub` moves you to the
-latest release. `cub sveltos version` prints which one you run.
+Already installed? With `cub` v0.11.33, the same `cub plugin install` moves
+you to the latest release; with an older `cub`, use `cub plugin upgrade
+sveltos-confighub`. `cub sveltos version` prints which one you run.
 The [optional local UI](#ui-plugin-optional) can be added separately; normal
 plugin installation stays CLI-only.
 
@@ -480,6 +481,11 @@ cluster: `npm run verify`, `go test ./...` and, for the demo, `bash demo/verify.
   checker is away.
 - [Known behaviours](docs/user/known-behaviours.md): what we measured in
   ConfigHub and Sveltos that you will meet, and what to do about each.
+- [Delivering with Sveltos](https://docs.confighub.com/guide/gitops/#sveltos),
+  in ConfigHub's own guide: how a Space's releases reach Sveltos, wired by hand
+  or with `cub cluster attach --controller sveltos`. The plugin instead starts
+  from the ClusterProfiles you already run. Sveltos signs in to the registry
+  the same way in both, with a Secret holding a service account's token.
 - [What's new](docs/whats-new.md): what each version changed, from 0.1 to
   0.10, and how to move from 0.4.
 - [chartrender](chartrender/README.md): the chart rules, as a Go package for
