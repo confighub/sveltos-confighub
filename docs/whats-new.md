@@ -36,12 +36,13 @@ walkthrough.
   GPU and Meridian examples have not been run again on it.
 - The demo stays on Sveltos v1.16.1. From v1.17.0, Sveltos delivers again to
   a rebuilt cluster it saw go down first, so on v1.18.0 outage 3 would depend
-  on how long the repave takes: a cluster down for 170 seconds got everything
-  back, one rebuilt within a minute got nothing, as on v1.16.1. See
+  on how long the repave takes: a cluster left down until Sveltos marked it
+  so, after 170 seconds, got everything back; one rebuilt within a minute got
+  nothing, as on v1.16.1. See
   [known behaviours](user/known-behaviours.md) and the
   [log](../demo/proof/repave-v1.18.0-2026-12-08.log).
 - Sveltos v1.17.0 adds `clusterRefs` to ClusterHealthCheck; `cub sveltos`
-  does not use it yet. v1.18.0 runs Lua in a sandbox, without `io` and most
+  does not use it yet (#148, with v1.17.0's other additions). v1.18.0 runs Lua in a sandbox, without `io` and most
   of `os`; the health scripts `cub sveltos` writes use neither.
 - `withAddonController`, which the fleet scripts use to install a patch
   release of the addon controller alone, takes the manifest's own addon
