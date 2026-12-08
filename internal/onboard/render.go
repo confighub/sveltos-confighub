@@ -1084,14 +1084,22 @@ var stateHelpers = []string{
 
 // leftHelper waits until Sveltos has copied LeavePolicies to each of a
 // profile's ClusterSummaries, which decide what deleting the profile does on
-// each cluster.
+// each cluster: one per cluster the profile matches, each named with its
+// value, so a summary missing or without the field is waited for. A read that
+// fails stops the script.
 const leftHelper = `# left <profile>: wait until Sveltos has taken up LeavePolicies on each of the
-# profile's clusters (each ClusterSummary carries it), so deleting the profile
-# leaves what it deployed.
+# clusters the profile matches (each ClusterSummary carries it), so deleting
+# the profile leaves what it deployed.
 left() {
-  local i
+  local i matched summaries pending
   for i in $(seq 1 60); do
-    k get clustersummary -A -l projectsveltos.io/cluster-profile-name="$1" -o jsonpath='{range .items[*]}{.spec.clusterProfileSpec.stopMatchingBehavior}{"\n"}{end}' | sed '/^$/d' | grep -qv '^LeavePolicies$' || return 0
+    matched=$(k get clusterprofile "$1" -o jsonpath='{range .status.matchingClusters[*]}{.name}{"\n"}{end}') || fail "could not read $1, so it is not deleted"
+    summaries=$(k get clustersummary -A -l projectsveltos.io/cluster-profile-name="$1" -o jsonpath='{range .items[*]}{.metadata.name}={.spec.clusterProfileSpec.stopMatchingBehavior}{"\n"}{end}') || fail "could not read $1's ClusterSummaries, so it is not deleted"
+    pending=$(sed '/^$/d' <<<"$summaries" | grep -v '=LeavePolicies$' || true)
+    if [ -z "$pending" ] && [ "$(grep -c . <<<"$summaries" || true)" -ge "$(grep -c . <<<"$matched" || true)" ]; then
+      log "$1: Sveltos has taken up LeavePolicies on $(grep -c . <<<"$summaries" || true) cluster(s), after $(( (i - 1) * 2 ))s"
+      return 0
+    fi
     sleep 2
   done
   fail "Sveltos has not taken up LeavePolicies on $1's clusters in two minutes, so $1 is not deleted: deleting it now could withdraw what it deployed. Run this script again once it has."

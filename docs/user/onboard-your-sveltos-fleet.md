@@ -532,7 +532,8 @@ installed on two clusters: handed over, then rolled back, twice, with the
 variants served from a local registry in place of ConfigHub and the
 comparison with Helm's record left out. Through both cycles every pod kept
 its UID, and each Helm release stayed at revision 1: Sveltos took it up
-again without an upgrade
+again without an upgrade. Sveltos had taken up `LeavePolicies` on every
+cluster by the scripts' first look, each time
 ([rollback-2026-12-08.log](../../examples/onboard/rollback-2026-12-08.log)).
 The profile read no ConfigMap of policies, so step 2 was not part of it.
 

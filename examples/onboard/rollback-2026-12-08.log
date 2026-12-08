@@ -27,13 +27,14 @@
 # wait for the live profile. Each snapshot lists podinfo's pods by UID, and
 # Helm's release, on both clusters; "UNCHANGED" is a diff against the
 # snapshot taken before the cycle. The scripts' own output is cut to its last
-# lines. At the end, rollback.sh is run once more. Earlier runs that day, with
-# a fixed 20-second wait in place of the wait for LeavePolicies, gave the same
-# result.
+# lines; handover.log, at the end of each cycle, has every step, including
+# how long each script waited for Sveltos to take up LeavePolicies. At the
+# end, rollback.sh is run once more. Earlier runs that day, with a fixed
+# 20-second wait in place of the wait for LeavePolicies, gave the same result.
 
 ########## CYCLE 1
 
-##### before  [10:11:27]
+##### before  [10:23:46]
 prod-eu 33c906e7-62cc-4574-975a-7eca2a6032f1 podinfo-c4fdfd856-zl9tb
 prod-eu 8edc886f-7a36-4dc2-9faf-f10543721e15 podinfo-c4fdfd856-h628d
 prod-eu helm: podinfo@rev1 deployed
@@ -41,23 +42,21 @@ prod-us 171e5822-e615-4616-8295-8d583ce91ef6 podinfo-c4fdfd856-bj7qq
 prod-us 2623920e-3bca-4b99-8796-cac85be5c436 podinfo-c4fdfd856-dswcw
 prod-us helm: podinfo@rev1 deployed
 
-##### export and apply into the same directory  [10:11:27]
+##### export and apply into the same directory  [10:23:46]
 Then hand the live profiles over, without reinstalling anything:
   MGMT_CONTEXT=<same context> bash onboard/handover.sh
 and back again, should you need to, from what handover.sh saved:
   MGMT_CONTEXT=<same context> bash onboard/rollback.sh
-ls: onboard/handover-state: No such file or directory
+handover-state/ holds: 
 
-##### handover  [10:11:38]
+##### handover  [10:23:57]
 
 Done. Each delivery profile reports Provisioned within a minute:
   kubectl get clustersummaries -A
 To hand back to the live profiles saved in handover-state/, without reinstalling anything: bash rollback.sh
-67a2e406-5898-4b9c-aeb8-3ba4f57d52ad 1
-clusterprofile_rb-podinfo.yaml
-clusterprofile_rb-podinfo.yaml.from
-handover.log
-2 Provisioned at 10:12:08
+the copy is of (uid generation): 2466e6b5-5546-4f7d-9f3f-f0fb3d97d58e 1
+handover-state/ holds: clusterprofile_rb-podinfo.yaml clusterprofile_rb-podinfo.yaml.from handover.log 
+2 Provisioned at 10:24:27
 prod-eu 33c906e7-62cc-4574-975a-7eca2a6032f1 podinfo-c4fdfd856-zl9tb
 prod-eu 8edc886f-7a36-4dc2-9faf-f10543721e15 podinfo-c4fdfd856-h628d
 prod-eu helm: podinfo@rev1 deployed
@@ -66,13 +65,13 @@ prod-us 2623920e-3bca-4b99-8796-cac85be5c436 podinfo-c4fdfd856-dswcw
 prod-us helm: podinfo@rev1 deployed
 PODS AND HELM UNCHANGED through the handover
 
-##### rollback  [10:12:08]
+##### rollback  [10:24:27]
 Warning: metadata.finalizers: "clusterprofilefinalizer.projectsveltos.io": prefer a domain-qualified finalizer name including a path (/) to avoid accidental conflicts with other finalizer writers
 
 Done. Each live profile reports Provisioned within a minute:
   kubectl get clustersummaries -A
 ConfigHub keeps the variants. The live profiles are new objects now, so to hand over again, export, plan and apply again, then run handover.sh.
-2 Provisioned at 10:12:59
+2 Provisioned at 10:25:18
 prod-eu 33c906e7-62cc-4574-975a-7eca2a6032f1 podinfo-c4fdfd856-zl9tb
 prod-eu 8edc886f-7a36-4dc2-9faf-f10543721e15 podinfo-c4fdfd856-h628d
 prod-eu helm: podinfo@rev1 deployed
@@ -83,26 +82,29 @@ PODS AND HELM UNCHANGED through the rollback
 clusterprofile.config.projectsveltos.io/rb-podinfo
 onboard/handover-state:
 handover.log
-rolled-back-20261208T101208Z
+rolled-back-20261208T102427Z
 
-onboard/handover-state/rolled-back-20261208T101208Z:
+onboard/handover-state/rolled-back-20261208T102427Z:
 clusterprofile_rb-podinfo.yaml
 clusterprofile_rb-podinfo.yaml.from
 
-##### log  [10:12:59]
-2026-12-08T10:11:38Z clusterprofile rb-podinfo: saved as handover-state/clusterprofile_rb-podinfo.yaml
-2026-12-08T10:11:38Z rb-podinfo: stopMatchingBehavior WithdrawPolicies, set to LeavePolicies
-2026-12-08T10:11:58Z rb-podinfo: deleted, leaving everything it deployed in place
-2026-12-08T10:11:58Z applied the delivery profiles in management/rb-podinfo.yaml
-2026-12-08T10:12:08Z rollback: rb-podinfo-prod-eu: set to LeavePolicies
-2026-12-08T10:12:09Z rollback: rb-podinfo-prod-us: set to LeavePolicies
-2026-12-08T10:12:29Z rollback: rb-podinfo-prod-eu: deleted, leaving everything it deployed in place
-2026-12-08T10:12:49Z rollback: rb-podinfo-prod-us: deleted, leaving everything it deployed in place
-2026-12-08T10:12:49Z rollback: applied rb-podinfo as handover.sh saved it
+##### log  [10:25:18]
+2026-12-08T10:23:57Z clusterprofile rb-podinfo: saved as handover-state/clusterprofile_rb-podinfo.yaml
+2026-12-08T10:23:57Z rb-podinfo: stopMatchingBehavior WithdrawPolicies, set to LeavePolicies
+2026-12-08T10:23:57Z rb-podinfo: Sveltos has taken up LeavePolicies on 2 cluster(s), after 0s
+2026-12-08T10:24:17Z rb-podinfo: deleted, leaving everything it deployed in place
+2026-12-08T10:24:17Z applied the delivery profiles in management/rb-podinfo.yaml
+2026-12-08T10:24:28Z rollback: rb-podinfo-prod-eu: set to LeavePolicies
+2026-12-08T10:24:28Z rollback: rb-podinfo-prod-us: set to LeavePolicies
+2026-12-08T10:24:28Z rollback: rb-podinfo-prod-eu: Sveltos has taken up LeavePolicies on 1 cluster(s), after 0s
+2026-12-08T10:24:48Z rollback: rb-podinfo-prod-eu: deleted, leaving everything it deployed in place
+2026-12-08T10:24:48Z rollback: rb-podinfo-prod-us: Sveltos has taken up LeavePolicies on 1 cluster(s), after 0s
+2026-12-08T10:25:08Z rollback: rb-podinfo-prod-us: deleted, leaving everything it deployed in place
+2026-12-08T10:25:08Z rollback: applied rb-podinfo as handover.sh saved it
 
 ########## CYCLE 2
 
-##### before  [10:12:59]
+##### before  [10:25:18]
 prod-eu 33c906e7-62cc-4574-975a-7eca2a6032f1 podinfo-c4fdfd856-zl9tb
 prod-eu 8edc886f-7a36-4dc2-9faf-f10543721e15 podinfo-c4fdfd856-h628d
 prod-eu helm: podinfo@rev1 deployed
@@ -110,25 +112,21 @@ prod-us 171e5822-e615-4616-8295-8d583ce91ef6 podinfo-c4fdfd856-bj7qq
 prod-us 2623920e-3bca-4b99-8796-cac85be5c436 podinfo-c4fdfd856-dswcw
 prod-us helm: podinfo@rev1 deployed
 
-##### export and apply into the same directory  [10:12:59]
+##### export and apply into the same directory  [10:25:19]
 Then hand the live profiles over, without reinstalling anything:
   MGMT_CONTEXT=<same context> bash onboard/handover.sh
 and back again, should you need to, from what handover.sh saved:
   MGMT_CONTEXT=<same context> bash onboard/rollback.sh
-handover.log
-rolled-back-20261208T101208Z
+handover-state/ holds: handover.log rolled-back-20261208T102427Z 
 
-##### handover  [10:13:09]
+##### handover  [10:25:28]
 
 Done. Each delivery profile reports Provisioned within a minute:
   kubectl get clustersummaries -A
 To hand back to the live profiles saved in handover-state/, without reinstalling anything: bash rollback.sh
-9f6a867e-837b-44dc-b943-9fedea2c5b8d 1
-clusterprofile_rb-podinfo.yaml
-clusterprofile_rb-podinfo.yaml.from
-handover.log
-rolled-back-20261208T101208Z
-2 Provisioned at 10:13:40
+the copy is of (uid generation): 825e016c-14f6-4ea7-a0a5-5ec2b4aea6f4 1
+handover-state/ holds: clusterprofile_rb-podinfo.yaml clusterprofile_rb-podinfo.yaml.from handover.log rolled-back-20261208T102427Z 
+2 Provisioned at 10:25:59
 prod-eu 33c906e7-62cc-4574-975a-7eca2a6032f1 podinfo-c4fdfd856-zl9tb
 prod-eu 8edc886f-7a36-4dc2-9faf-f10543721e15 podinfo-c4fdfd856-h628d
 prod-eu helm: podinfo@rev1 deployed
@@ -137,13 +135,13 @@ prod-us 2623920e-3bca-4b99-8796-cac85be5c436 podinfo-c4fdfd856-dswcw
 prod-us helm: podinfo@rev1 deployed
 PODS AND HELM UNCHANGED through the handover
 
-##### rollback  [10:13:40]
+##### rollback  [10:25:59]
 Warning: metadata.finalizers: "clusterprofilefinalizer.projectsveltos.io": prefer a domain-qualified finalizer name including a path (/) to avoid accidental conflicts with other finalizer writers
 
 Done. Each live profile reports Provisioned within a minute:
   kubectl get clustersummaries -A
 ConfigHub keeps the variants. The live profiles are new objects now, so to hand over again, export, plan and apply again, then run handover.sh.
-2 Provisioned at 10:14:31
+2 Provisioned at 10:26:50
 prod-eu 33c906e7-62cc-4574-975a-7eca2a6032f1 podinfo-c4fdfd856-zl9tb
 prod-eu 8edc886f-7a36-4dc2-9faf-f10543721e15 podinfo-c4fdfd856-h628d
 prod-eu helm: podinfo@rev1 deployed
@@ -154,38 +152,44 @@ PODS AND HELM UNCHANGED through the rollback
 clusterprofile.config.projectsveltos.io/rb-podinfo
 onboard/handover-state:
 handover.log
-rolled-back-20261208T101208Z
-rolled-back-20261208T101340Z
+rolled-back-20261208T102427Z
+rolled-back-20261208T102559Z
 
-onboard/handover-state/rolled-back-20261208T101208Z:
+onboard/handover-state/rolled-back-20261208T102427Z:
 clusterprofile_rb-podinfo.yaml
 clusterprofile_rb-podinfo.yaml.from
 
-onboard/handover-state/rolled-back-20261208T101340Z:
+onboard/handover-state/rolled-back-20261208T102559Z:
 clusterprofile_rb-podinfo.yaml
 clusterprofile_rb-podinfo.yaml.from
 
-##### log  [10:14:31]
-2026-12-08T10:11:38Z clusterprofile rb-podinfo: saved as handover-state/clusterprofile_rb-podinfo.yaml
-2026-12-08T10:11:38Z rb-podinfo: stopMatchingBehavior WithdrawPolicies, set to LeavePolicies
-2026-12-08T10:11:58Z rb-podinfo: deleted, leaving everything it deployed in place
-2026-12-08T10:11:58Z applied the delivery profiles in management/rb-podinfo.yaml
-2026-12-08T10:12:08Z rollback: rb-podinfo-prod-eu: set to LeavePolicies
-2026-12-08T10:12:09Z rollback: rb-podinfo-prod-us: set to LeavePolicies
-2026-12-08T10:12:29Z rollback: rb-podinfo-prod-eu: deleted, leaving everything it deployed in place
-2026-12-08T10:12:49Z rollback: rb-podinfo-prod-us: deleted, leaving everything it deployed in place
-2026-12-08T10:12:49Z rollback: applied rb-podinfo as handover.sh saved it
-2026-12-08T10:13:10Z clusterprofile rb-podinfo: saved as handover-state/clusterprofile_rb-podinfo.yaml
-2026-12-08T10:13:10Z rb-podinfo: stopMatchingBehavior WithdrawPolicies, set to LeavePolicies
-2026-12-08T10:13:30Z rb-podinfo: deleted, leaving everything it deployed in place
-2026-12-08T10:13:30Z applied the delivery profiles in management/rb-podinfo.yaml
-2026-12-08T10:13:40Z rollback: rb-podinfo-prod-eu: set to LeavePolicies
-2026-12-08T10:13:41Z rollback: rb-podinfo-prod-us: set to LeavePolicies
-2026-12-08T10:14:01Z rollback: rb-podinfo-prod-eu: deleted, leaving everything it deployed in place
-2026-12-08T10:14:21Z rollback: rb-podinfo-prod-us: deleted, leaving everything it deployed in place
-2026-12-08T10:14:21Z rollback: applied rb-podinfo as handover.sh saved it
+##### log  [10:26:50]
+2026-12-08T10:23:57Z clusterprofile rb-podinfo: saved as handover-state/clusterprofile_rb-podinfo.yaml
+2026-12-08T10:23:57Z rb-podinfo: stopMatchingBehavior WithdrawPolicies, set to LeavePolicies
+2026-12-08T10:23:57Z rb-podinfo: Sveltos has taken up LeavePolicies on 2 cluster(s), after 0s
+2026-12-08T10:24:17Z rb-podinfo: deleted, leaving everything it deployed in place
+2026-12-08T10:24:17Z applied the delivery profiles in management/rb-podinfo.yaml
+2026-12-08T10:24:28Z rollback: rb-podinfo-prod-eu: set to LeavePolicies
+2026-12-08T10:24:28Z rollback: rb-podinfo-prod-us: set to LeavePolicies
+2026-12-08T10:24:28Z rollback: rb-podinfo-prod-eu: Sveltos has taken up LeavePolicies on 1 cluster(s), after 0s
+2026-12-08T10:24:48Z rollback: rb-podinfo-prod-eu: deleted, leaving everything it deployed in place
+2026-12-08T10:24:48Z rollback: rb-podinfo-prod-us: Sveltos has taken up LeavePolicies on 1 cluster(s), after 0s
+2026-12-08T10:25:08Z rollback: rb-podinfo-prod-us: deleted, leaving everything it deployed in place
+2026-12-08T10:25:08Z rollback: applied rb-podinfo as handover.sh saved it
+2026-12-08T10:25:28Z clusterprofile rb-podinfo: saved as handover-state/clusterprofile_rb-podinfo.yaml
+2026-12-08T10:25:28Z rb-podinfo: stopMatchingBehavior WithdrawPolicies, set to LeavePolicies
+2026-12-08T10:25:28Z rb-podinfo: Sveltos has taken up LeavePolicies on 2 cluster(s), after 0s
+2026-12-08T10:25:49Z rb-podinfo: deleted, leaving everything it deployed in place
+2026-12-08T10:25:49Z applied the delivery profiles in management/rb-podinfo.yaml
+2026-12-08T10:25:59Z rollback: rb-podinfo-prod-eu: set to LeavePolicies
+2026-12-08T10:25:59Z rollback: rb-podinfo-prod-us: set to LeavePolicies
+2026-12-08T10:25:59Z rollback: rb-podinfo-prod-eu: Sveltos has taken up LeavePolicies on 1 cluster(s), after 0s
+2026-12-08T10:26:19Z rollback: rb-podinfo-prod-eu: deleted, leaving everything it deployed in place
+2026-12-08T10:26:20Z rollback: rb-podinfo-prod-us: Sveltos has taken up LeavePolicies on 1 cluster(s), after 0s
+2026-12-08T10:26:40Z rollback: rb-podinfo-prod-us: deleted, leaving everything it deployed in place
+2026-12-08T10:26:40Z rollback: applied rb-podinfo as handover.sh saved it
 
-##### rollback.sh run again  [10:14:44]
+##### rollback.sh run again  [10:26:50]
 == what handover.sh saved
 == the delivery profiles step aside
 == the live profiles, as they were

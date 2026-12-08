@@ -1135,7 +1135,7 @@ case "$args" in
   *"get secret"*) exit 0 ;;
   *"get clusterprofile p -o yaml"*) [ -n "$PROFILE_NOW" ] || exit 1; printf 'apiVersion: config.projectsveltos.io/v1beta1\nkind: ClusterProfile\nmetadata:\n  creationTimestamp: "2026-12-08T09:00:00Z"\n  generation: 3\n  name: p\n  resourceVersion: "77"\n  uid: u-1\nspec:\n  stopMatchingBehavior: %s\nstatus:\n  matchingClusters: []\n' "${PROFILE_NOW##* }" ;;
   *"get configmap policies -n default -o yaml"*) printf 'apiVersion: v1\ndata:\n  p.yaml: x\n  uid: a key named like a server field\nkind: ConfigMap\nmetadata:\n  name: policies\n  namespace: default\n  resourceVersion: "41"\n' ;;
-  *"get clustersummary"*) printf 'LeavePolicies\nLeavePolicies\n' ;;
+  *"get clustersummary"*) printf 's-a=LeavePolicies\ns-b=LeavePolicies\n' ;;
   *"get clusterprofile"*uid*) [ -n "$PROFILE_NOW" ] || exit 1; printf '%s' "$PROFILE_NOW" ;;
   *"get clusterprofile"*matchingClusters*) [ -n "$PROFILE_NOW" ] || exit 1; printf '%b' "$CLUSTERS_NOW" ;;
   *"get clusterprofile"*) [ -n "$PROFILE_NOW" ] || exit 1 ;;
@@ -1267,9 +1267,10 @@ func TestRollbackHandsBackFromWhatHandoverSaved(t *testing.T) {
 	kubectl := `#!/usr/bin/env bash
 args="$*"
 case "$args" in
+  *"get clusterprofile p-a"*matchingClusters*) [ -n "$DELIVERING" ] && printf '%s\n' $MATCHED ;;
   *"get clusterprofile p-a"*|*"get clusterprofile p-b"*) [ -n "$DELIVERING" ] ;;
   *"get clusterprofile p"*) [ -f "$LOG.p-live" ] ;;
-  *"get clustersummary"*) printf '%s\n' ${SUMMARIES:-LeavePolicies LeavePolicies} ;;
+  *"get clustersummary"*) [ -z "$SUMMARIES_FAIL" ] || exit 1; printf '%s\n' ${SUMMARIES:-s-a=LeavePolicies} ;;
   *"get -f handover-state/configmap"*) exit 1 ;;
   *"apply -f handover-state/clusterprofile_p.yaml"*) echo "$args" >> "$LOG"; touch "$LOG.p-live" ;;
   *) echo "$args" >> "$LOG" ;;
@@ -1284,12 +1285,12 @@ esac
 	if err := os.WriteFile(script, []byte(RollbackScript(plan)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	summaries := ""
+	summaries, summariesFail, matched := "", "", ""
 	run := func(delivering string) (string, string, error) {
 		log := filepath.Join(dir, "kubectl.log")
 		os.Remove(log)
 		cmd := exec.Command("bash", script)
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log, "DELIVERING="+delivering, "SUMMARIES="+summaries)
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log, "DELIVERING="+delivering, "SUMMARIES="+summaries, "SUMMARIES_FAIL="+summariesFail, "MATCHED="+matched)
 		out, err := cmd.CombinedOutput()
 		changed, _ := os.ReadFile(log)
 		return string(out), string(changed), err
@@ -1312,12 +1313,19 @@ esac
 	save()
 	// Until Sveltos has taken up LeavePolicies on every cluster, nothing is
 	// deleted.
-	summaries = "LeavePolicies WithdrawPolicies"
-	out, changed, err = run("yes")
-	if err == nil || !strings.Contains(out, "has not taken up LeavePolicies on p-a's clusters") || strings.Contains(changed, "delete") || strings.Contains(changed, "apply") {
-		t.Errorf("a delivery profile Sveltos has not set to LeavePolicies everywhere is not deleted (err %v):\n%s\nkubectl changed:\n%s", err, out, changed)
+	for _, c := range []struct{ summaries, fails, matched, says string }{
+		{"s-a=LeavePolicies s-b=WithdrawPolicies", "", "", "has not taken up LeavePolicies on p-a's clusters"},
+		{"s-a=", "", "", "has not taken up LeavePolicies on p-a's clusters"},
+		{"s-a=LeavePolicies", "", "a b", "has not taken up LeavePolicies on p-a's clusters"},
+		{"", "yes", "", "could not read p-a's ClusterSummaries, so it is not deleted"},
+	} {
+		summaries, summariesFail, matched = c.summaries, c.fails, c.matched
+		out, changed, err = run("yes")
+		if err == nil || !strings.Contains(out, c.says) || strings.Contains(changed, "delete") || strings.Contains(changed, "apply") {
+			t.Errorf("summaries %q, failing %q: nothing is deleted (err %v):\n%s\nkubectl changed:\n%s", c.summaries, c.fails, err, out, changed)
+		}
 	}
-	summaries = ""
+	summaries, summariesFail, matched = "", "", "a"
 	out, changed, err = run("yes")
 	want := []string{
 		`patch clusterprofile p-a --type merge -p {"spec":{"stopMatchingBehavior":"LeavePolicies"}}`,
