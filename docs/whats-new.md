@@ -40,8 +40,10 @@ walkthrough.
   profile, and each ConfigMap of policies it reads, in `handover-state/`
   before changing it, and logs each step in `handover-state/handover.log`.
   The new `rollback.sh` sets each delivery profile to `LeavePolicies`,
-  deletes it, and applies the saved live profiles, which take up what is
-  there. On kind, through a handover and a rollback done twice, no pod was
+  deletes it, dependents first, and applies the saved live profiles,
+  which take up what is there. A live profile still there is overwritten
+  with its copy only if it is the very profile saved, changed by nothing
+  but the handover. On kind, through a handover and a rollback done twice, no pod was
   replaced and Helm's release stayed at its revision. With
   `--management-release` it stops: the root profile would apply the
   delivery profiles again.

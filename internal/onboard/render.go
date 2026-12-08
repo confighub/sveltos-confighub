@@ -952,6 +952,7 @@ func HandoverScript(plan *Plan) string {
 func RollbackScript(plan *Plan) string {
 	var names, delivery []string
 	var members []Member
+	deps := map[string][]string{}
 	for _, p := range plan.Profiles {
 		if !p.Live {
 			continue
@@ -970,11 +971,15 @@ func RollbackScript(plan *Plan) string {
 				for _, d := range b.Profiles {
 					if n := mapGet(mapGet(d, "metadata"), "name"); n != nil {
 						delivery = append(delivery, n.Value)
+						deps[n.Value] = dependsOnOf(d)
 					}
 				}
 			}
 		}
 	}
+	// Sveltos holds the deletion of a delivery profile another depends on,
+	// Blocked, until the dependent is gone, so each dependent goes first.
+	delivery = dependentsFirst(delivery, deps)
 	L := []string{
 		"#!/usr/bin/env bash",
 		fmt.Sprintf("# Hand %s back from the delivery profiles to the live profiles", strings.Join(names, ", ")),
@@ -1004,6 +1009,22 @@ func RollbackScript(plan *Plan) string {
 		"# handover, never applies it again.",
 		`aside=handover-state/rolled-back-$(date -u +%Y%m%dT%H%M%SZ)`,
 		`set_aside() { mkdir -p "$aside"; mv "$1" "$aside/"; [ ! -f "$1.from" ] || mv "$1.from" "$aside/"; }`,
+		"# kept <name>: the saved copy of a live profile may be applied. Either the",
+		"# profile is gone, handed over, or it is still the very profile saved,",
+		"# changed only by handover.sh setting LeavePolicies, as a run that stopped",
+		"# part-way leaves it. A profile changed since, or made again, is not",
+		"# overwritten with an older copy.",
+		`kept() {`,
+		`  local f=handover-state/clusterprofile_$1.yaml now uid gen leave was wasgen`,
+		`  found clusterprofile "$1" || return 0`,
+		`  now=$(k get clusterprofile "$1" -o jsonpath='{.metadata.uid} {.metadata.generation} {.spec.stopMatchingBehavior}') || fail "could not read $1"`,
+		`  read -r uid gen leave <<<"$now"`,
+		`  read -r was wasgen 2>/dev/null <"$f.from" || fail "$1 is live, and $f.from, which says which profile the copy is of, is not here, so the copy is not applied over it"`,
+		`  [ "$uid" = "$was" ] || fail "$1 is live, and is not the profile handover.sh saved: it was deleted and made again since, so the copy is not applied over it. If $1 is as it should be, move $f and $f.from out of handover-state/"`,
+		`  [ "$gen" = "$wasgen" ] && return 0`,
+		`  [ "$gen" = "$((wasgen + 1))" ] && [ "$leave" = LeavePolicies ] && return 0`,
+		`  fail "$1 is live, and has changed since handover.sh saved it (generation $wasgen, now $gen), so the copy is not applied over it. If $1 is as it should be, move $f and $f.from out of handover-state/"`,
+		`}`,
 	}
 	if m := plan.Management; m != nil && m.Root != nil {
 		L = append(L, "fail "+q(fmt.Sprintf("the delivery profiles are in the management record that ConfigHub releases to %s, and its root profile would apply them again once deleted. rollback.sh goes back only from delivery profiles applied with kubectl.", m.Space)))
@@ -1011,7 +1032,8 @@ func RollbackScript(plan *Plan) string {
 	L = append(L, "", "echo "+q("== what handover.sh saved"))
 	for _, m := range members {
 		L = append(L, fmt.Sprintf("[ -s handover-state/clusterprofile_%s.yaml ] || found clusterprofile %s || fail %s", m.Name, m.Name,
-			q(fmt.Sprintf("%s is gone and handover-state/clusterprofile_%s.yaml is not here, so there is nothing to apply again: run rollback.sh from the directory handover.sh ran in", m.Name, m.Name))))
+			q(fmt.Sprintf("%s is gone and handover-state/clusterprofile_%s.yaml is not here, so there is nothing to apply again: run rollback.sh from the directory handover.sh ran in", m.Name, m.Name))),
+			fmt.Sprintf("[ ! -s handover-state/clusterprofile_%s.yaml ] || kept %s", m.Name, m.Name))
 	}
 	L = append(L, "", "echo "+q("== the delivery profiles step aside"))
 	for _, d := range delivery {
@@ -1194,6 +1216,33 @@ func withRecordHelpers(L []string, root bool) []string {
 func healthUnit(profile string) string { return "health-" + Slug(profile) }
 
 // dependsOnOf is the profiles a profile names in dependsOn.
+// dependentsFirst orders profiles so that each comes before any profile it
+// depends on: Sveltos holds the deletion of a profile another depends on,
+// Blocked, until the dependent is gone. A cycle, which Sveltos would not
+// deploy either, is broken at the first profile left.
+func dependentsFirst(names []string, deps map[string][]string) []string {
+	pending := append([]string(nil), names...)
+	var out []string
+	for len(pending) > 0 {
+		next := 0
+		for i, n := range pending {
+			needed := false
+			for _, other := range pending {
+				if contains(deps[other], n) {
+					needed = true
+				}
+			}
+			if !needed {
+				next = i
+				break
+			}
+		}
+		out = append(out, pending[next])
+		pending = append(pending[:next], pending[next+1:]...)
+	}
+	return out
+}
+
 func dependsOnOf(source *yaml.Node) []string {
 	var out []string
 	if deps := mapGet(mapGet(source, "spec"), "dependsOn"); deps != nil {

@@ -502,10 +502,17 @@ MGMT_CONTEXT=<kubectl context of your management cluster> bash onboard/rollback.
 
 1. It sets each delivery profile to `stopMatchingBehavior: LeavePolicies`,
    waits until Sveltos has taken that up on each of its clusters, and
-   deletes it. Everything it delivered stays in place.
+   deletes it, a delivery profile another depends on after the dependent.
+   Everything it delivered stays in place.
 2. It puts back each saved ConfigMap of policies that is gone, such as one
    you deleted once the handover was done.
 3. It applies each saved live profile, which takes up what is there.
+
+A live profile that is still there, because the handover stopped before
+it, has its copy applied over it only if it is the very profile saved,
+changed by nothing but the handover setting `LeavePolicies`. If it was
+changed since, or deleted and made again, `rollback.sh` stops before
+changing anything, rather than put back an older copy.
 
 Each delivery profile is gone before a live profile comes back, so no
 object has two profiles managing it. If Sveltos has not taken up
@@ -514,8 +521,7 @@ stops rather than delete it, and names the clusters it waited on; run it
 again once it has. Each cluster the profile matches must have its own
 ClusterSummary with `LeavePolicies`. A read that fails, with the API
 server out of reach, stops either script too, rather than reading as an
-object already gone. Each copy
-`rollback.sh` applies is moved aside, into
+object already gone. Each copy `rollback.sh` applies is moved aside, into
 `handover-state/rolled-back-<time>/`, so running it again changes nothing.
 
 ConfigHub keeps the variants. The live profiles are new objects now, so to
