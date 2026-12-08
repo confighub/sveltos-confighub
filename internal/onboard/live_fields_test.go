@@ -12,7 +12,7 @@ import (
 // helm, changes four fields by hand, dry-run applies the objects as
 // released, and expects exactly those fields, each with who set it: not a
 // cpu request written another way, nor a Secret written with stringData and
-// left alone. It deletes the namespace when it ends.
+// left alone, nor a TLS Secret that is not on the cluster yet. It deletes the namespace when it ends.
 func TestFieldOwnersLive(t *testing.T) {
 	kubeconfig := os.Getenv("CUB_SVELTOS_LIVE_KUBECONFIG")
 	if kubeconfig == "" {
@@ -76,10 +76,19 @@ kind: Secret
 metadata:
   name: same
 stringData: {token: unchanged}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: new-tls
+type: kubernetes.io/tls
+stringData: {tls.crt: not-a-real-cert, tls.key: not-a-real-key}
 `
 	k("", "create", "namespace", ns)
 	t.Cleanup(func() { RunCombined("kubectl", "--kubeconfig", kubeconfig, "delete", "namespace", ns, "--wait=false") })
-	k(released, "apply", "--server-side", "--field-manager=helm", "-n", ns)
+	// new-tls is released but not on the cluster yet: a typed Secret
+	// needs its keys to be created, even in a dry run.
+	k(strings.Split(released, "---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: new-tls")[0], "apply", "--server-side", "--field-manager=helm", "-n", ns)
 	k("", "-n", ns, "scale", "deployment", "web", "--replicas=3")
 	k("", "-n", ns, "set", "env", "deployment/web", "MODE=loud")
 	k("", "-n", ns, "patch", "configmap", "settings", "--type", "merge", "-p", `{"data":{"a":"2"}}`, "--field-manager=kubectl-edit")
@@ -91,7 +100,7 @@ stringData: {token: unchanged}
 	}
 	want := []string{
 		"Deployment web: .spec.replicas is 3, set by kubectl (scale), and would be 1",
-		`Deployment web: .spec.template.spec.containers[name="web"].env[name="MODE"].value is loud, set by kubectl-set, and would be quiet`,
+		`Deployment web: .spec.template.spec.containers[name="web"].env[name="MODE"].value differs, set by kubectl-set (env values are not shown)`,
 		"ConfigMap settings: .data.a is 2, set by kubectl-edit, and would be 1",
 		"Secret creds: .data.password differs, set by kubectl-edit (its values are not shown)",
 	}

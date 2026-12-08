@@ -1375,7 +1375,7 @@ func TestCompareLive(t *testing.T) {
 	r, err = CompareLive(world(false, one, twoObjects), hub, fields)
 	if err != nil || len(applied) != 4 || len(r.Owned) != 2 || len(r.Unchecked) != 0 ||
 		r.Owned[0] != "Deployment p: .spec.replicas is 3, set by kubectl (scale), and would be 2" ||
-		r.Owned[1] != `Deployment p: .spec.template.spec.containers[name="web"].env[name="MODE"].value is loud, set by kubectl-set, and would be quiet` {
+		r.Owned[1] != `Deployment p: .spec.template.spec.containers[name="web"].env[name="MODE"].value differs, set by kubectl-set (env values are not shown)` {
 		t.Errorf("each conflicting field is named with who set it: %q %q %v (%d calls)", r.Owned, r.Unchecked, err, len(applied))
 	}
 	// A conflict on a value the apply would leave as it is, such as a cpu
@@ -1437,26 +1437,29 @@ func TestSecretChanges(t *testing.T) {
 	live := `{"data":{"a":"b25l","b":"dHdv"},"metadata":{"managedFields":[
 		{"manager":"helm","fieldsV1":{"f:stringData":{"f:a":{},"f:b":{}}}},
 		{"manager":"kubectl-edit","fieldsV1":{"f:data":{"f:b":{}}}}]}}`
-	got, err := secretChanges(get(live, nil), map[string]string{"a": "one", "b": "released", "c": "new"})
+	got, found, err := secretChanges(get(live, nil), map[string]string{"a": "one", "b": "released", "c": "new"})
 	want := []string{
 		".data.b differs, set by kubectl-edit (its values are not shown)",
 		".data.c is not on the cluster, and would be added",
 	}
-	if err != nil || strings.Join(got, "\n") != strings.Join(want, "\n") {
-		t.Errorf("each changed key, with who set it in data, and no values: %q %v", got, err)
+	if err != nil || !found || strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("each changed key, with who set it in data, and no values: %q %v %v", got, found, err)
 	}
 	only := `{"data":{"a":"dHdv"},"metadata":{"managedFields":[{"manager":"helm","fieldsV1":{"f:stringData":{"f:a":{}}}}]}}`
-	if got, _ := secretChanges(get(only, nil), map[string]string{"a": "one"}); len(got) != 1 || got[0] != ".data.a differs, set by helm (its values are not shown)" {
+	if got, _, _ := secretChanges(get(only, nil), map[string]string{"a": "one"}); len(got) != 1 || got[0] != ".data.a differs, set by helm (its values are not shown)" {
 		t.Errorf("with no owner in data, the stringData owner: %q", got)
 	}
-	if got, err := secretChanges(get(`Error from server (NotFound): secrets "s" not found`, errors.New("exit status 1")), map[string]string{"a": "one"}); err != nil || len(got) != 0 {
-		t.Errorf("a Secret not on the cluster yet has no changes: %q %v", got, err)
+	if got, found, err := secretChanges(get(`Error from server (NotFound): secrets "s" not found`, errors.New("exit status 1")), map[string]string{"a": "one"}); err != nil || found || len(got) != 0 {
+		t.Errorf("a Secret not on the cluster yet has no changes: %q %v %v", got, found, err)
 	}
-	if _, err := secretChanges(get(`Error from server (Forbidden): secrets "s" is forbidden`, errors.New("exit status 1")), nil); err == nil || !strings.Contains(err.Error(), "Forbidden") {
+	if _, _, err := secretChanges(get(`Error from server (Forbidden): secrets "s" is forbidden`, errors.New("exit status 1")), nil); err == nil || !strings.Contains(err.Error(), "Forbidden") {
 		t.Errorf("a Secret that cannot be read is an error, with why: %v", err)
 	}
 	if v, err := secretValues(map[string]any{"data": map[string]any{"a": "b25l", "b": "b25l"}, "stringData": map[string]any{"b": "two"}}); err != nil || v["a"] != "one" || v["b"] != "two" {
 		t.Errorf("data decoded, and stringData wins: %v %v", v, err)
+	}
+	if _, err := secretValues(map[string]any{"data": map[string]any{"a": "not base64!"}}); err == nil || strings.Contains(err.Error(), "not base64!") {
+		t.Errorf("released data that is not base64 is an error that does not show it: %v", err)
 	}
 }
 

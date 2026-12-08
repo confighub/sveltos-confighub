@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -154,72 +155,89 @@ func fieldOwners(apply Runner, kubeconfig string, stored []byte, releaseNamespac
 		if namespace != "" {
 			label = kind + " " + namespace + "/" + name
 		}
-		// A Secret's values are compared key by key, below: the server
-		// never stores stringData, so an apply that states it conflicts
-		// with whoever wrote it first, changed or not.
-		var secret map[string]string
-		if kind == "Secret" {
-			if secret, err = secretValues(v); err != nil {
-				return nil, nil, fmt.Errorf("%s: %w", label, err)
-			}
-			delete(v, "data")
-			delete(v, "stringData")
-		}
-		doc, err := yaml.Marshal(v)
+		changed, refused, err := checkObject(apply, kubeconfig, v, namespace, releaseNamespace)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, fmt.Errorf("dry-run applying %s: %w", label, err)
 		}
-		f, err := os.CreateTemp("", "released-object-*.yaml")
-		if err != nil {
-			return nil, nil, err
-		}
-		_, err = f.Write(doc)
-		if cerr := f.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			os.Remove(f.Name())
-			return nil, nil, err
-		}
-		kubectl := func(args ...string) ([]byte, error) {
-			args = append([]string{"--kubeconfig", kubeconfig}, args...)
-			args = append(args, "-f", f.Name())
-			if namespace == "" {
-				// Helm installed it in the release's namespace; kubectl
-				// leaves a cluster-scoped object's namespace alone.
-				args = append(args, "-n", releaseNamespace)
-			}
-			return apply("kubectl", args...)
-		}
-		dryRun := []string{"apply", "--server-side", "--dry-run=server", "--field-manager=" + compareManager}
-		out, runErr := kubectl(dryRun...)
-		var conflicts []conflict
-		if runErr != nil {
-			conflicts = applyConflicts(string(out))
-		}
-		var changed []string
-		if len(conflicts) > 0 {
-			changed = changedFields(kubectl, dryRun, conflicts)
-		}
-		if secret != nil && (runErr == nil || len(conflicts) > 0) {
-			if diffs, err := secretChanges(kubectl, secret); err != nil {
-				unchecked = append(unchecked, label+": "+err.Error())
-			} else {
-				changed = append(changed, diffs...)
-			}
-		}
-		os.Remove(f.Name())
-		if runErr != nil && len(conflicts) == 0 {
-			if len(out) == 0 {
-				return nil, nil, fmt.Errorf("dry-run applying %s: %w", label, runErr)
-			}
-			unchecked = append(unchecked, label+": "+firstLine(string(out)))
+		if refused != "" {
+			unchecked = append(unchecked, label+": "+refused)
 			continue
 		}
 		for _, c := range changed {
 			owned = append(owned, label+": "+c)
 		}
 	}
+}
+
+// checkObject dry-runs one released object on the cluster, and names each
+// field the apply would take from someone else, or why the cluster refused
+// it. A Secret's values are compared key by key instead: the server never
+// stores stringData, so an apply that states it conflicts with whoever wrote
+// it first, changed or not. A Secret not on the cluster yet is dry-run
+// whole, as its type may require keys.
+func checkObject(apply Runner, kubeconfig string, v map[string]any, namespace, releaseNamespace string) (changed []string, refused string, err error) {
+	whole := v
+	var secret map[string]string
+	if v["kind"] == "Secret" {
+		if secret, err = secretValues(v); err != nil {
+			return nil, err.Error(), nil
+		}
+		v = maps.Clone(v)
+		delete(v, "data")
+		delete(v, "stringData")
+	}
+	f, err := os.CreateTemp("", "released-object-*.yaml")
+	if err != nil {
+		return nil, "", err
+	}
+	f.Close()
+	defer os.Remove(f.Name())
+	if err := writeYAML(f.Name(), v); err != nil {
+		return nil, "", err
+	}
+	kubectl := func(args ...string) ([]byte, error) {
+		args = append([]string{"--kubeconfig", kubeconfig}, args...)
+		args = append(args, "-f", f.Name())
+		if namespace == "" {
+			// Helm installed it in the release's namespace; kubectl
+			// leaves a cluster-scoped object's namespace alone.
+			args = append(args, "-n", releaseNamespace)
+		}
+		return apply("kubectl", args...)
+	}
+	if secret != nil {
+		diffs, found, err := secretChanges(kubectl, secret)
+		if err != nil {
+			return nil, err.Error(), nil
+		}
+		if !found {
+			if err := writeYAML(f.Name(), whole); err != nil {
+				return nil, "", err
+			}
+		}
+		changed = diffs
+	}
+	dryRun := []string{"apply", "--server-side", "--dry-run=server", "--field-manager=" + compareManager}
+	out, runErr := kubectl(dryRun...)
+	if runErr == nil {
+		return changed, "", nil
+	}
+	conflicts := applyConflicts(string(out))
+	if len(conflicts) == 0 {
+		if len(out) == 0 {
+			return nil, "", runErr
+		}
+		return nil, firstLine(string(out)), nil
+	}
+	return append(changedFields(kubectl, dryRun, conflicts), changed...), "", nil
+}
+
+func writeYAML(path string, v any) error {
+	doc, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, doc, 0o600)
 }
 
 // changedFields names each conflicting field the apply would change, with
@@ -254,6 +272,11 @@ func changedFields(kubectl func(...string) ([]byte, error), dryRun []string, con
 		if ok1 && ok2 && reflect.DeepEqual(was, would) {
 			continue
 		}
+		if strings.Contains(c.path, ".env[") {
+			// An env value may be a credential.
+			changed = append(changed, fmt.Sprintf("%s differs, set by %s (env values are not shown)", c.path, c.manager))
+			continue
+		}
 		changed = append(changed, fmt.Sprintf("%s is %s, set by %s, and would be %s", c.path, fieldShown(was, ok1), c.manager, fieldShown(would, ok2)))
 	}
 	return changed
@@ -265,10 +288,10 @@ func secretValues(v map[string]any) (map[string]string, error) {
 	values := map[string]string{}
 	data, _ := v["data"].(map[string]any)
 	for k, d := range data {
-		s, _ := d.(string)
+		s, ok := d.(string)
 		b, err := base64.StdEncoding.DecodeString(s)
-		if err != nil {
-			return nil, fmt.Errorf("data.%s is not base64", k)
+		if !ok || err != nil {
+			return nil, fmt.Errorf("the released data.%s is not base64", k)
 		}
 		values[k] = string(b)
 	}
@@ -280,15 +303,15 @@ func secretValues(v map[string]any) (map[string]string, error) {
 }
 
 // secretChanges names each key of the Secret whose value on the cluster
-// differs from the released one, with who set it, and never the values. A
-// Secret not on the cluster yet has none.
-func secretChanges(kubectl func(...string) ([]byte, error), released map[string]string) ([]string, error) {
+// differs from the released one, with who set it, and never the values. It
+// says whether the Secret is on the cluster at all.
+func secretChanges(kubectl func(...string) ([]byte, error), released map[string]string) ([]string, bool, error) {
 	out, err := kubectl("get", "-o", "json", "--show-managed-fields")
 	if err != nil {
 		if bytes.Contains(out, []byte("NotFound")) {
-			return nil, nil
+			return nil, false, nil
 		}
-		return nil, errors.New(firstLine(string(out)))
+		return nil, false, errors.New(firstLine(string(out)))
 	}
 	var live struct {
 		Data     map[string]string `json:"data"`
@@ -300,7 +323,7 @@ func secretChanges(kubectl func(...string) ([]byte, error), released map[string]
 		} `json:"metadata"`
 	}
 	if err := decodeObject(out, &live); err != nil {
-		return nil, err
+		return nil, true, err
 	}
 	keys := make([]string, 0, len(released))
 	for k := range released {
@@ -337,7 +360,7 @@ func secretChanges(kubectl func(...string) ([]byte, error), released map[string]
 		}
 		changes = append(changes, line+" (its values are not shown)")
 	}
-	return changes, nil
+	return changes, true, nil
 }
 
 // fieldShown shows a field's value in a line: a string or number as it is,
