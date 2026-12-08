@@ -32,9 +32,8 @@ walkthrough.
 - `cub sveltos compare --fields` dry-runs each released object on the
   cluster as a server-side apply under its own field manager, and names
   each field the handover would take from someone else, with its value
-  now and after, and who set it: a
-  `kubectl scale`, a `kubectl edit`, an operator, an autoscaler. Helm's
-  record cannot show those. A value written another way but equal, such as
+  now and after, and who set it: a `kubectl scale`, a `kubectl edit`, an
+  operator, an autoscaler. Helm's record cannot show those. A value written another way but equal, such as
   a cpu request of `0.1` held as `100m`, is not named. `handover.sh` runs
   it, and stops on what it names unless `ACCEPT_DIFFERENCES=yes` (#88).
 - `apply.sh` notes when the management cluster runs an addon controller older
