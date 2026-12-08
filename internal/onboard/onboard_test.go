@@ -1183,6 +1183,7 @@ esac
 		{"the cluster cannot be read", "unreadable", both, "41", "kubectl get clusterprofile p failed, so the script stops here", "", ""},
 	} {
 		log := filepath.Join(dir, c.name+".log")
+		before, _ := os.ReadFile(filepath.Join(dir, "handover-state", "handover.log"))
 		cmd := exec.Command("bash", script)
 		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log,
 			"PROFILE_NOW="+c.profile, "CLUSTERS_NOW="+c.clusters, "POLICIES_NOW="+c.policies, "COMPARED="+c.compared, "ACCEPT_DIFFERENCES="+c.accept, "SVELTOS=")
@@ -1192,8 +1193,16 @@ esac
 			if err != nil || !strings.Contains(string(changed), "apply -f management/p.yaml") {
 				t.Errorf("%s: the handover should go ahead (err %v):\n%s\nkubectl changed:\n%s", c.name, err, out, changed)
 			}
-			if c.profile == "" && strings.Contains(string(changed), "delete clusterprofile") {
-				t.Errorf("%s: a profile already gone is not deleted again", c.name)
+			logged, _ := os.ReadFile(filepath.Join(dir, "handover-state", "handover.log"))
+			if !strings.Contains(string(logged[len(before):]), "applied the delivery profiles in management/p.yaml") {
+				t.Errorf("%s: each step is logged:\n%s", c.name, logged)
+			}
+			if c.profile == "" {
+				// The copies here are from earlier runs: this one saves none.
+				if strings.Contains(string(changed), "delete clusterprofile") || strings.Contains(string(logged[len(before):]), "clusterprofile p: saved") {
+					t.Errorf("%s: a profile already gone is neither saved nor deleted again:\n%s", c.name, logged[len(before):])
+				}
+				continue
 			}
 			// The profile and its policies are saved, as they were before
 			// the first run changed anything, without what the server sets.
@@ -1205,10 +1214,6 @@ esac
 			policies, _ := os.ReadFile(filepath.Join(dir, "handover-state", "configmap_default_policies.yaml"))
 			if !strings.Contains(string(policies), "p.yaml: x") || !strings.Contains(string(policies), "uid: a key") || strings.Contains(string(policies), "resourceVersion") {
 				t.Errorf("%s: the policies are saved too:\n%s", c.name, policies)
-			}
-			logged, _ := os.ReadFile(filepath.Join(dir, "handover-state", "handover.log"))
-			if !strings.Contains(string(logged), "applied the delivery profiles in management/p.yaml") {
-				t.Errorf("%s: each step is logged:\n%s", c.name, logged)
 			}
 			if from, _ := os.ReadFile(filepath.Join(dir, "handover-state", "clusterprofile_p.yaml.from")); string(from) != "u-1 3\n" {
 				t.Errorf("%s: the copy says which profile, at which generation, it was made from: %q", c.name, from)
@@ -1337,6 +1342,7 @@ esac
 		{"Sveltos:projectsveltos/a=LeavePolicies Sveltos:projectsveltos/c=LeavePolicies", "", b, "(still waiting on Sveltos:projectsveltos/b)"},
 		// A summary of another kind of cluster with the same name.
 		{"Capi:projectsveltos/a=LeavePolicies", "", a, "(still waiting on Sveltos:projectsveltos/a)"},
+		{"Sveltos:projectsveltos/a=LeavePolicies", "", "Cluster:projectsveltos/a", "(still waiting on Capi:projectsveltos/a)"},
 		{"", "summaries", a, "could not read p-a's ClusterSummaries, so it is not deleted"},
 		{"", "profile", a, "could not read p-a, so it is not deleted"},
 		// A read that fails is not taken for a delivery profile already gone.
@@ -1364,6 +1370,9 @@ esac
 		}
 	}
 	pNow = ""
+	// p-a reaches a CAPI cluster here: its summary says Capi where the
+	// profile says Cluster. (The handover test goes through SveltosClusters.)
+	summaries, matched = "Capi:projectsveltos/a=LeavePolicies", "Cluster:projectsveltos/a"
 	out, changed, err = run("yes")
 	want := []string{
 		`patch clusterprofile p-a --type merge -p {"spec":{"stopMatchingBehavior":"LeavePolicies"}}`,
