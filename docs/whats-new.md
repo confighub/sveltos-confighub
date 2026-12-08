@@ -27,7 +27,13 @@ workers.
 The [onboarding guide](user/onboard-your-sveltos-fleet.md) is the full
 walkthrough.
 
-## Unreleased
+## 0.16.0, 2026-12-08
+
+**A way back from the handover, and the name behind each difference.**
+`handover.sh` keeps a record of what it changes and `rollback.sh` hands back
+from it; `compare --fields` names who set each field the handover would
+change; and on Sveltos v1.16 `apply.sh` has a new release fetched within
+seconds.
 
 - `apply.sh` marks each delivery profile with its variant's newest
   release (`profile.projectsveltos.io/redeploy: release-<n>`). On Sveltos
@@ -73,6 +79,10 @@ walkthrough.
 - The demo and the examples install Sveltos v1.16.1: v1.16.0's manifest with
   the addon controller at v1.16.1, as Sveltos's Helm chart installs it. The
   sveltos repository has no v1.16.1 manifest.
+- Decided (#77): delivery profiles keep `continueOnError: true`, though
+  Sveltos v1.16 applies CRDs first, and set no `maxConsecutiveFailures`,
+  so a failure that passes on its own does not leave a cluster failed
+  until the next release. See known behaviours.
 
 ## 0.15.0, 2026-10-26
 
