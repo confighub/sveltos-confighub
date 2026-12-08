@@ -149,8 +149,8 @@ These were each paid for once so you do not have to.
   no grant got 403, and a revoked token got 401 at the next fetch. A
   `cub auth get-token` login token under `token` also works, which is what
   the chapter runs use, but it expires within a day. The chapters were
-  recorded with a server-hosted worker's ID and secret instead; ConfigHub is
-  removing workers.
+  recorded with a server-hosted worker's ID and secret instead, before
+  ConfigHub v0.10.0 removed workers.
 - **A Space serves from the gateway only with a release target set and a
   release published.** Until both exist the gateway answers with an error,
   which is the correct inert state for an unapproved record.
@@ -231,7 +231,8 @@ when in doubt, read `governedRecords` in `scripts/lib/per-cluster-fleet.mjs`
    That is the form since `cub` v0.7.0. The recorded chapters were made
    before it, when a Target was created against a worker
    (`cub target create <cluster> '{}' <worker> --provider OCI --toolchain Any`),
-   and their live runners still use that form. Then set it as the variant Space's release target and the record's
+   and their live runners still use that form, which needs a ConfigHub older
+   than v0.10.0: it removed workers. Then set it as the variant Space's release target and the record's
    target (the reference crosses Spaces, which is the long-standing
    pattern). `--allow-exists` keeps each cluster's Target stable across
    runs: one cluster, one destination identity. One Target per cluster,

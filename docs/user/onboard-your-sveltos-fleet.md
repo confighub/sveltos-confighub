@@ -283,11 +283,12 @@ annotation.
 - **If ConfigHub cannot be asked** whether the held token is live, the Secret
   keeps it, and the script says so.
 - **A fleet onboarded before 0.15** has a Secret holding a server-hosted
-  worker's ID and secret. ConfigHub is removing workers. Run the new
-  `apply.sh`: it replaces that Secret with a token, and names the old worker
-  to delete once Sveltos has fetched with the token. Until you delete it, the
-  old worker still works, and the previous version's `apply.sh` would write
-  its credential back.
+  worker's ID and secret. ConfigHub v0.10.0 removed workers, so from then on
+  that credential has no worker behind it. Run the new `apply.sh`: it
+  replaces that Secret with a token. On a ConfigHub older than v0.10.0 it
+  also names the old worker to delete once Sveltos has fetched with the
+  token; until you delete it, the old worker still works there, and the
+  previous version's `apply.sh` would write its credential back.
 
 Measured on 2026-10-26 with Sveltos v1.15.0 and ConfigHub v0.9.5:
 - a release pulled with username `token` and a service account's token was

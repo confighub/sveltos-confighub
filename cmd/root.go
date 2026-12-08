@@ -459,10 +459,11 @@ sveltos.confighub.com/joined annotation and in the release order's description;
 	watchCmd.Flags().BoolVar(&once, "once", false, "look once, and stop")
 
 	var co onboard.CheckOptions
+	var worker string
 	var sandboxCheck onboard.SandboxCheck
 	var parityCheck onboard.ParityCheck
 	checkCmd := &cobra.Command{
-		Use:   "check --change-order <base>/<order> --stage <stage> ([--worker <space>/<worker>] <function> [arguments...] | --sandbox-kubeconfig <file> --policy <source>... | --parity-with <stage>)",
+		Use:   "check --change-order <base>/<order> --stage <stage> ([--channel <space>/<channel>] <function> [arguments...] | --sandbox-kubeconfig <file> --policy <source>... | --parity-with <stage>)",
 		Short: "Check a change as it stands in a stage, and record the verdict as an attestation its release waits for",
 		Long: `Check a change as it stands in a stage, and record the verdict as an attestation.
 
@@ -471,12 +472,14 @@ the revisions the order marks there, and records the verdict as an attestation
 of --type (PolicyCheck by default): a Pass, or a rejection that holds the
 release until it is revoked.
 
-It checks with a validating function, such as vet-kyverno-server, or with the
-same sandbox and policies as cub sveltos impact: each object the policies
-match is submitted with a server-side dry run, in a namespace labelled with the
-variant's stage. The attestation then names the policy revisions it was judged
-by, so the change a preview showed is released under the policies it was
-previewed against.
+It checks with a validating function, or with the same sandbox and policies as
+cub sveltos impact. A function ConfigHub does not have built in, such as
+vet-kyverno-server, runs in a function bot that serves it on a Channel, named
+with --channel. With the sandbox, each object the policies match is submitted
+with a server-side dry run, in a namespace labelled with the variant's stage.
+The attestation then names the policy revisions it was judged by, so the
+change a preview showed is released under the policies it was previewed
+against.
 
 With --parity-with, it compares each variant with the variants of an earlier
 stage, field by field: what the order marks there, or what they last released.
@@ -491,12 +494,12 @@ Any other difference fails the check, naming the field and both values. The
 verdict is recorded as a ParityCheck, and the Pass lists the declared departures
 with their reasons, so the approver of prod sees each one.
 
-Plan with --require PolicyCheck and each stage's release waits for a Pass. Unlike
-a Trigger, which ConfigHub stops running if its worker is gone long enough,
-nothing releases a change this has not passed.
+Plan with --require PolicyCheck and each stage's release waits for a Pass:
+nothing releases a change this has not passed, and the attestation records,
+stage by stage, which revisions were checked.
 
   cub sveltos check --change-order sveltos-kyverno-base/owner-label --stage prod \
-    --worker platform-policies/kyverno-checker vet-kyverno-server
+    --channel platform-policies/kyverno-checker vet-kyverno-server
 
   cub sveltos check --change-order mer-kyverno-base/six-replicas --stage test \
     --sandbox-kubeconfig sandbox.kubeconfig --policy mer-policies@Tag:in-force
@@ -504,6 +507,9 @@ nothing releases a change this has not passed.
   cub sveltos check --change-order shop-base/bigger-cache --stage prod --parity-with staging`,
 		Args: cobra.ArbitraryArgs,
 		RunE: func(c *cobra.Command, args []string) error {
+			if worker != "" {
+				return fmt.Errorf("--worker: ConfigHub removed workers in v0.10.0; run the function in a function bot that serves it on a Channel, and name the Channel with --channel <space>/<channel> (https://docs.confighub.com/guide/external-functions/)")
+			}
 			co.Function = args
 			if parityCheck.With != "" {
 				if len(args) > 0 || sandboxCheck.Kubeconfig != "" || len(sandboxCheck.Policies) > 0 {
@@ -515,7 +521,7 @@ nothing releases a change this has not passed.
 				}
 			}
 			if sandboxCheck.Kubeconfig != "" || sandboxCheck.Context != "" || len(sandboxCheck.Policies) > 0 {
-				if len(args) > 0 {
+				if len(args) > 0 || co.Channel != "" {
 					return fmt.Errorf("check with a function or with the sandbox, not both")
 				}
 				sandboxCheck.Exec = onboard.RunWithInput
@@ -553,7 +559,11 @@ nothing releases a change this has not passed.
 	checkCmd.Flags().StringVar(&co.ChangeOrder, "change-order", "", "the change order, as <base space>/<order>")
 	checkCmd.Flags().StringVar(&co.Stage, "stage", "", "the stage whose variants to check")
 	checkCmd.Flags().StringVar(&co.Type, "type", "PolicyCheck", "the attestation type to record, as planned with --require")
-	checkCmd.Flags().StringVar(&co.Worker, "worker", "", "the worker that runs the function, as <space>/<worker>")
+	checkCmd.Flags().StringVar(&co.Channel, "channel", "", "the Channel whose function bot runs the function, as <space>/<channel>, for a function ConfigHub does not have built in")
+	// ConfigHub removed workers in v0.10.0; a function bot on a Channel took
+	// their place. The flag stays, hidden, to say so.
+	checkCmd.Flags().StringVar(&worker, "worker", "", "")
+	_ = checkCmd.Flags().MarkHidden("worker")
 	checkCmd.Flags().StringVar(&sandboxCheck.Kubeconfig, "sandbox-kubeconfig", "", "kubeconfig of the sandbox API server, to check with policies instead of a function; a disposable cluster that runs nothing but Kubernetes, never a real one")
 	checkCmd.Flags().StringVar(&sandboxCheck.Context, "sandbox-context", "", "context in that kubeconfig")
 	checkCmd.Flags().StringArrayVar(&sandboxCheck.Policies, "policy", nil, "policies to judge by: a file, or <space>[/<unit>][@<revision>] in ConfigHub, such as mer-policies@Tag:in-force; repeat for more")

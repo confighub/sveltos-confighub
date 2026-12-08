@@ -13,8 +13,8 @@ A policy does three jobs here, and each engine covers some of them:
 | Engine | Enforce on the clusters | Check a change in ConfigHub, before release | Preview a new policy, before it ships |
 | --- | --- | --- | --- |
 | **ValidatingAdmissionPolicy** (built into Kubernetes, rules in CEL) | Yes, with nothing extra installed | Yes: `cub sveltos check --sandbox-kubeconfig ... --policy ...` judges the change in a sandbox cluster | Yes: `cub sveltos impact` |
-| **Kyverno** | Yes, once Kyverno runs on the clusters | Yes: the `vet-kyverno-server` function, as a trigger on every change or with `cub sveltos check --worker` | No |
-| **OPA Gatekeeper** | Yes, once Gatekeeper runs on the clusters | No ready-made function today. ConfigHub runs external functions through a worker, so one could be written | No |
+| **Kyverno** | Yes, once Kyverno runs on the clusters | Yes: the `vet-kyverno-server` function, served by a function bot on a Channel, as a trigger on every change or with `cub sveltos check --channel` | No |
+| **OPA Gatekeeper** | Yes, once Gatekeeper runs on the clusters | Yes, in the same way: ConfigHub's example bot also serves `vet-opa-gatekeeper`. Not tried here | No |
 | **ConfigHub's own checks** (`vet-cel`, `vet-starlark`, `vet-jsonschema` and others) | No: they run in ConfigHub only | Yes, as a trigger on every change | No |
 
 - **Enforce.** A policy is a unit in ConfigHub like any other configuration:
@@ -37,8 +37,7 @@ then move to Kyverno or Gatekeeper, or run them side by side:
 2. add its policies as units;
 3. point the check at it.
 
-What you give up today is the preview, and with Gatekeeper, a ready-made check
-in ConfigHub.
+What you give up today is the preview.
 
 ## Gate a rollout on a check
 
@@ -46,9 +45,9 @@ There are two ways to gate a rollout on a check, and they fail differently:
 
 | | A policy trigger (`--policy`) | A required check (`--require PolicyCheck`) |
 | --- | --- | --- |
-| What runs the check | ConfigHub, on every change, through a worker | You or CI, with `cub sveltos check`, once per stage |
+| What runs the check | ConfigHub, on every change, through a function bot on a Channel | You or CI, with `cub sveltos check`, once per stage |
 | A failing change | Carries ValidationErrors: it is not promoted past its stage, nor released | Carries a rejection: its release is refused until it is revoked |
-| A check that has not run | Is not an error: the change can be released (measured below) | Blocks the release: nothing ships without a recorded Pass |
+| A check that has not run | Holds the change while the bot is away, as ConfigHub documents it; with a worker, before ConfigHub v0.10, it let the change through (measured below) | Blocks the release: nothing ships without a recorded Pass |
 | Best for | Fast feedback on every edit, in ConfigHub and to AI assistants | The gate you rely on for production |
 
 Use both: the trigger tells authors at once, and the requirement is the gate.
@@ -72,20 +71,28 @@ which needs no engine at all, and the preview, which needs only Kubernetes.
   (`resourceFilters: [*/*,kyverno,*]`). Checked with a workload cluster's
   Kyverno, a change to the Kyverno chart itself always passed.
 
-- **A worker that runs `vet-kyverno-server` against it.** In the cluster,
-  follow ConfigHub's [admission webhook
-  guide](https://docs.confighub.com/guide/admission-webhook-functions/). To
-  try it from your laptop:
+- **A function bot that serves `vet-kyverno-server` against it.** ConfigHub
+  runs a function it does not have built in through a function bot: a process
+  you run, which claims a Channel and runs the functions invoked through it.
+  ConfigHub's [admission-webhook
+  example](https://github.com/confighub/examples/tree/main/custom-workers/admission-webhook)
+  is that bot for Kyverno and Gatekeeper. In the cluster, deploy it with the
+  example's `deploy-bot.sh`, as its README shows: it runs the bot as a service
+  account, which needs only Claim on its Channel. To try it from your laptop, as
+  yourself:
 
   ```bash
-  cub worker create --space platform-policies kyverno-checker
+  cub channel create --space platform-policies kyverno-checker
   kubectl -n policy-checker port-forward svc/policy-checker-kyverno-svc 18443:443 &
-  cub worker run --space platform-policies -f vet-kyverno-server \
-    -e KYVERNO_URL=https://localhost:18443 -e KYVERNO_SKIP_TLS_VERIFY=true kyverno-checker
+  git clone https://github.com/confighub/examples && cd examples/custom-workers/admission-webhook
+  go build .
+  KYVERNO_URL=https://localhost:18443 KYVERNO_SKIP_TLS_VERIFY=true ./admission-webhook platform-policies/kyverno-checker
   ```
 
-  The worker must be as new as your ConfigHub server. A worker two months
-  older could not read the server's requests ("illegal base64 data").
+  ConfigHub's [external functions
+  guide](https://docs.confighub.com/guide/external-functions/) covers bots in
+  full. Until ConfigHub v0.10 a worker did this; ConfigHub has removed
+  workers.
 
 ## A policy trigger: every change is checked
 
@@ -93,7 +100,7 @@ Create the trigger in a Space of its own, in warn mode first, and a Filter
 that selects it:
 
 ```bash
-cub trigger create --space platform-policies --worker platform-policies/kyverno-checker --warn \
+cub trigger create --space platform-policies --channel platform-policies/kyverno-checker --warn \
   kyverno Mutation Kubernetes/YAML vet-kyverno-server
 cub filter create --space platform-policies policy-triggers Trigger --from-space platform-policies
 ```
@@ -115,7 +122,7 @@ you what the policy would stop. When nothing you mean to ship fails, enforce
 it:
 
 ```bash
-cub trigger update --space platform-policies --worker platform-policies/kyverno-checker --unwarn \
+cub trigger update --space platform-policies --channel platform-policies/kyverno-checker --unwarn \
   kyverno Mutation Kubernetes/YAML vet-kyverno-server
 ```
 
@@ -170,11 +177,26 @@ The Rollouts page lists the orders the policy stopped as closed, not promoted:
 
 ## When the checker is away
 
-ConfigHub's documentation says a trigger whose worker is disconnected holds
-changes with ValidationErrors. After its fail-open time, 6 hours unless set
-with `--fail-open-after`, it disables the trigger, and changes go out
-unchecked. This was measured on ConfigHub v0.6.5, with the trigger's fail-open
-time set to 2 minutes and the worker stopped:
+**With a Channel, today.** ConfigHub documents that a trigger on a Channel
+fails closed: while no bot holds the Channel, or a run goes unanswered, the
+unit keeps its `awaiting/triggers` gate, and ConfigHub retries until the
+trigger has run. Such a trigger is never disabled for being unavailable. When
+changes are held, look at the Channel: its Condition reads `Lapsed` if its bot
+stopped without letting go, and `Unclaimed` if no bot has connected.
+
+```bash
+cub channel get platform-policies/kyverno-checker
+cub channel list --where "Condition = 'Lapsed'"
+```
+
+This has not been measured here.
+
+**With a worker, before ConfigHub v0.10.** ConfigHub's documentation said a
+trigger whose worker was disconnected held changes with ValidationErrors.
+After its fail-open time, 6 hours unless set with `--fail-open-after`, it
+disabled the trigger, and changes went out unchecked. This was measured on
+ConfigHub v0.6.5, with the trigger's fail-open time set to 2 minutes and the
+worker stopped:
 
 - **ConfigHub did not notice.** Twenty-five minutes later the worker still read
   `Ready`, its last-seen time frozen at the moment it stopped, and the trigger
@@ -183,12 +205,14 @@ time set to 2 minutes and the worker stopped:
   was released to test1. uat's `Validated` gate let it through as well. Both
   gates read a missing result as a pass.
 - **When the worker came back, nothing re-checked it.** Revisions made while
-  it was away stay unchecked until they change again, or until you run
-  `cub space update --patch --refresh-triggers <space>`.
+  it was away stayed unchecked until they changed again, or until
+  `cub space update --patch --refresh-triggers <space>` was run.
 
-So a policy trigger alone can let changes through, sooner than six hours.
-Treat it as feedback, and gate releases on a required check. This is reported
-to ConfigHub as confighubai/confighub#5530.
+So a policy trigger on a worker could let changes through, sooner than six
+hours. This was reported to ConfigHub as confighubai/confighub#5530, and
+Channels, which replaced workers, fail closed instead, as above. Gate releases on a
+required check all the same: it records, stage by stage, which revisions were
+checked and that they passed.
 
 ## A required check: nothing ships without a Pass
 
@@ -204,14 +228,14 @@ approval. Record one with `cub sveltos check`, after promoting into a stage:
 
 ```bash
 cub sveltos check --change-order sveltos-kyverno-base/cost-center --stage test \
-  --worker platform-policies/kyverno-checker vet-kyverno-server
+  --channel platform-policies/kyverno-checker vet-kyverno-server
 ```
 
 ```
 mer-kyverno-eu-central-test1: passed kyverno/10; recorded a Pass (dae879e6-f5bf-453a-ad41-bc5678096878)
 ```
 
-Or judge it with the same sandbox and policies as the preview, with no worker
+Or judge it with the same sandbox and policies as the preview, with no bot
 (see [the fix, and the gates](#the-fix-and-the-gates)):
 
 ```bash
@@ -490,7 +514,7 @@ cub unit tag in-force --space mer-policies --unit replica-limits,policy-tests
 ```
 
 Then the change went through the gates, and `cub sveltos check` judged it with
-the same sandbox and the policies in force, rather than a worker function:
+the same sandbox and the policies in force, rather than a function a bot serves:
 
 ```bash
 cub sveltos check --change-order mer-kyverno-base/six-replicas-in-test --stage test \

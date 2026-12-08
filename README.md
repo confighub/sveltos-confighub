@@ -223,7 +223,7 @@ cub sveltos apply onboard/profiles.yaml clusters.yaml --stage-label env --stages
 
 ```bash
 cub sveltos check --change-order sveltos-kyverno-base/replicas-4 --stage staging \
-  --worker platform-policies/kyverno-checker vet-kyverno-server
+  --channel platform-policies/kyverno-checker vet-kyverno-server
 ```
 
 On the Meridian kind fleet, a change that put Kyverno's cleanup controller on
