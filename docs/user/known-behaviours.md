@@ -22,11 +22,12 @@ Measured on ConfigHub (v0.6.5 where a log records the version) and on kind with 
 - **What to do:** promote with `--squash`, as `apply.sh` and the docs do.
 - **Issue:** confighubai/confighub#5529.
 
-**A trigger can let changes through while its worker is gone.**
-- **What happens:** a stopped worker stays `Ready`, with its last-seen time frozen, and a change made in that window is released unchecked, well before the six-hour fail-open.
-- **What to do:** gate releases on a required check (`--require PolicyCheck`), which never passes without a recorded verdict.
+**A trigger could let changes through while its worker was gone (before ConfigHub v0.10).**
+- **What happened:** a stopped worker stayed `Ready`, with its last-seen time frozen, and a change made in that window was released unchecked, well before the six-hour fail-open.
+- **Since:** ConfigHub v0.10.0 removed workers. A trigger now runs a function ConfigHub does not have built in through a function bot on a Channel, and ConfigHub documents that such a trigger fails closed: the change waits until the bot has checked it. That has not been measured here.
+- **What to do:** gate releases on a required check (`--require PolicyCheck`) as well, which never passes without a recorded verdict.
 - **Issue:** confighubai/confighub#5530.
-- **Measured:** 28 September ([policy-checks.md](policy-checks.md)).
+- **Measured:** 28 September, with a worker ([policy-checks.md](policy-checks.md#when-the-checker-is-away)).
 
 **The Healthy gate reads the newest published release.**
 - **What happens:** from ConfigHub v0.8.2, a stage's `Healthy` prerequisite reads the live status recorded on the newest published release of each Space in the stage ahead. It no longer reads the Space annotation `cub sveltos` wrote up to 0.13, so with 0.13 the gate never opens: "has no live status for release N yet".

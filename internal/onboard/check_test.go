@@ -46,15 +46,15 @@ func TestCheck(t *testing.T) {
 	run := func(name string, args ...string) ([]byte, error) {
 		all := name + " " + strings.Join(args, " ")
 		switch {
-		case all == "cub function vet vet-kyverno-server --space sveltos-kyverno-prod-eu --revision kyverno/7 --worker policies/kyverno-checker -o jq=[.[] | .Outputs.ValidationResult]":
+		case all == "cub function vet vet-kyverno-server --space sveltos-kyverno-prod-eu --revision kyverno/7 --channel policies/kyverno-checker -o jq=[.[] | .Outputs.ValidationResult]":
 			return []byte(result(true)), nil
-		case all == "cub function vet vet-kyverno-server --space sveltos-kyverno-prod-us --revision kyverno/7 --worker policies/kyverno-checker -o jq=[.[] | .Outputs.ValidationResult]":
+		case all == "cub function vet vet-kyverno-server --space sveltos-kyverno-prod-us --revision kyverno/7 --channel policies/kyverno-checker -o jq=[.[] | .Outputs.ValidationResult]":
 			return []byte(result(false, `policy "disallow-latest-tag" rule "autogen-validate-image-tag": validation error`)), nil
 		}
 		t.Errorf("unexpected: %s", all)
 		return nil, errors.New("unexpected")
 	}
-	results, err := Check(run, hub, CheckOptions{ChangeOrder: "sveltos-kyverno-base/owner-label", Stage: "prod", Worker: "policies/kyverno-checker", Function: []string{"vet-kyverno-server"}})
+	results, err := Check(run, hub, CheckOptions{ChangeOrder: "sveltos-kyverno-base/owner-label", Stage: "prod", Channel: "policies/kyverno-checker", Function: []string{"vet-kyverno-server"}})
 	if err != nil || len(results) != 2 {
 		t.Fatalf("the two prod variants the order reached are checked, and no other Space: %+v %v", results, err)
 	}

@@ -18,9 +18,10 @@ type CheckOptions struct {
 	// Type is the attestation type a stage's release waits for, such as
 	// PolicyCheck.
 	Type string
-	// Worker runs the function, as <space>/<worker>, for a worker function
-	// such as vet-kyverno-server.
-	Worker string
+	// Channel is the Channel whose function bot runs the function, as
+	// <space>/<channel>, for a function ConfigHub does not have built in, such
+	// as vet-kyverno-server.
+	Channel string
 	// Function is a validating function and its arguments.
 	Function []string
 	// Sandbox, in place of a function, judges each revision as `cub sveltos
@@ -105,7 +106,7 @@ func Check(run Runner, hub Hub, opts CheckOptions) ([]CheckResult, error) {
 		if opts.Parity.With == opts.Stage {
 			return nil, fmt.Errorf("a stage cannot be checked for parity with itself")
 		}
-		if len(opts.Function) > 0 || opts.Sandbox != nil || opts.Worker != "" {
+		if len(opts.Function) > 0 || opts.Sandbox != nil || opts.Channel != "" {
 			return nil, fmt.Errorf("check parity, with a function, or with the sandbox: one of them")
 		}
 	}
@@ -233,8 +234,8 @@ func Check(run Runner, hub Hub, opts CheckOptions) ([]CheckResult, error) {
 			// The function and its arguments are the user's, in cub's own
 			// syntax, so cub runs it.
 			args := append(append([]string{"function", "vet"}, opts.Function...), "--space", r.Space, "--revision", rev)
-			if opts.Worker != "" {
-				args = append(args, "--worker", opts.Worker)
+			if opts.Channel != "" {
+				args = append(args, "--channel", opts.Channel)
 			}
 			out, err := run("cub", append(args, "-o", "jq=[.[] | .Outputs.ValidationResult]")...)
 			if err != nil {
