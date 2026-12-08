@@ -919,7 +919,7 @@ items:
 	if !(strings.Index(handover, "k delete clusterprofile p ") < strings.Index(handover, "k apply -f management/p.yaml")) {
 		t.Errorf("the handover applies the delivery profiles after the live profile has left, so no object has two profiles managing it:\n%s", handover)
 	}
-	if !strings.Contains(handover, "k get secret -n projectsveltos confighub-sveltos-targets") {
+	if !strings.Contains(handover, "found secret -n projectsveltos confighub-sveltos-targets || fail") {
 		t.Errorf("the handover checks that apply.sh has run before anything leaves")
 	}
 	if script := ApplyScript(plan); strings.Contains(script, "k apply -f management/p.yaml") {
@@ -1132,10 +1132,13 @@ func TestHandoverStopsWhenWhatIsLiveHasChanged(t *testing.T) {
 	kubectl := `#!/usr/bin/env bash
 args="$*"
 case "$args" in
-  *"get secret"*) exit 0 ;;
+  *"get secret"*) echo secret/s ;;
+  *"get clusterprofile p --ignore-not-found -o name") [ "$PROFILE_NOW" != unreadable ] || exit 1; [ -z "$PROFILE_NOW" ] || echo clusterprofile.config.projectsveltos.io/p ;;
+  *"get configmap -n default policies --ignore-not-found -o name") [ -z "$POLICIES_NOW" ] || echo configmap/policies ;;
   *"get clusterprofile p -o yaml"*) [ -n "$PROFILE_NOW" ] || exit 1; printf 'apiVersion: config.projectsveltos.io/v1beta1\nkind: ClusterProfile\nmetadata:\n  creationTimestamp: "2026-12-08T09:00:00Z"\n  generation: 3\n  name: p\n  resourceVersion: "77"\n  uid: u-1\nspec:\n  stopMatchingBehavior: %s\nstatus:\n  matchingClusters: []\n' "${PROFILE_NOW##* }" ;;
   *"get configmap policies -n default -o yaml"*) printf 'apiVersion: v1\ndata:\n  p.yaml: x\n  uid: a key named like a server field\nkind: ConfigMap\nmetadata:\n  name: policies\n  namespace: default\n  resourceVersion: "41"\n' ;;
-  *"get clustersummary"*) printf 's-a=LeavePolicies\ns-b=LeavePolicies\n' ;;
+  *"get clustersummary"*) printf 'Sveltos:projectsveltos/a=LeavePolicies\nSveltos:projectsveltos/b=LeavePolicies\n' ;;
+  *"get clusterprofile"*'{.kind}:{.namespace}'*) printf 'SveltosCluster:projectsveltos/a\nSveltosCluster:projectsveltos/b\n' ;;
   *"get clusterprofile"*uid*) [ -n "$PROFILE_NOW" ] || exit 1; printf '%s' "$PROFILE_NOW" ;;
   *"get clusterprofile"*matchingClusters*) [ -n "$PROFILE_NOW" ] || exit 1; printf '%b' "$CLUSTERS_NOW" ;;
   *"get clusterprofile"*) [ -n "$PROFILE_NOW" ] || exit 1 ;;
@@ -1169,6 +1172,9 @@ esac
 		{"deleted and made again", "u-2 1 WithdrawPolicies", both, "41", "p is not the profile you exported", "", ""},
 		{"reaching other clusters", "u-1 3 WithdrawPolicies", `SveltosCluster/projectsveltos/a\n`, "41", "p reaches SveltosCluster/projectsveltos/a now", "", ""},
 		{"policies edited", "u-1 3 WithdrawPolicies", both, "42", "ConfigMap default/policies has changed since you exported it", "", ""},
+		{"policies deleted", "u-1 3 WithdrawPolicies", both, "", "ConfigMap default/policies is gone", "", ""},
+		// A read that fails is not taken for a profile already gone.
+		{"the cluster cannot be read", "unreadable", both, "41", "kubectl get clusterprofile p failed, so the script stops here", "", ""},
 	} {
 		log := filepath.Join(dir, c.name+".log")
 		cmd := exec.Command("bash", script)
@@ -1267,11 +1273,12 @@ func TestRollbackHandsBackFromWhatHandoverSaved(t *testing.T) {
 	kubectl := `#!/usr/bin/env bash
 args="$*"
 case "$args" in
-  *"get clusterprofile p-a"*matchingClusters*) [ -n "$DELIVERING" ] && printf '%s\n' $MATCHED ;;
-  *"get clusterprofile p-a"*|*"get clusterprofile p-b"*) [ -n "$DELIVERING" ] ;;
-  *"get clusterprofile p"*) [ -f "$LOG.p-live" ] ;;
-  *"get clustersummary"*) [ -z "$SUMMARIES_FAIL" ] || exit 1; printf '%s\n' ${SUMMARIES:-s-a=LeavePolicies} ;;
-  *"get -f handover-state/configmap"*) exit 1 ;;
+  *"get clusterprofile p-a"*matchingClusters*) [ -z "$MATCHED_FAIL" ] || exit 1; [ -n "$DELIVERING" ] && printf '%s\n' $MATCHED ;;
+  *"get clusterprofile p-b"*matchingClusters*) ;;
+  *"get clusterprofile p-"*"--ignore-not-found -o name") [ -z "$READ_FAILS" ] || exit 1; [ -z "$DELIVERING" ] || echo clusterprofile/x ;;
+  *"get clusterprofile p --ignore-not-found -o name") [ ! -f "$LOG.p-live" ] || echo clusterprofile/p ;;
+  *"get clustersummary"*) [ -z "$SUMMARIES_FAIL" ] || exit 1; printf '%s\n' ${SUMMARIES:-Sveltos:projectsveltos/a=LeavePolicies} ;;
+  *"get -f handover-state/configmap"*) ;;
   *"apply -f handover-state/clusterprofile_p.yaml"*) echo "$args" >> "$LOG"; touch "$LOG.p-live" ;;
   *) echo "$args" >> "$LOG" ;;
 esac
@@ -1285,12 +1292,12 @@ esac
 	if err := os.WriteFile(script, []byte(RollbackScript(plan)), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	summaries, summariesFail, matched := "", "", ""
+	summaries, summariesFail, matched, matchedFail, readFails := "", "", "", "", ""
 	run := func(delivering string) (string, string, error) {
 		log := filepath.Join(dir, "kubectl.log")
 		os.Remove(log)
 		cmd := exec.Command("bash", script)
-		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log, "DELIVERING="+delivering, "SUMMARIES="+summaries, "SUMMARIES_FAIL="+summariesFail, "MATCHED="+matched)
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "LOG="+log, "DELIVERING="+delivering, "SUMMARIES="+summaries, "SUMMARIES_FAIL="+summariesFail, "MATCHED="+matched, "MATCHED_FAIL="+matchedFail, "READ_FAILS="+readFails)
 		out, err := cmd.CombinedOutput()
 		changed, _ := os.ReadFile(log)
 		return string(out), string(changed), err
@@ -1311,21 +1318,31 @@ esac
 		}
 	}
 	save()
-	// Until Sveltos has taken up LeavePolicies on every cluster, nothing is
-	// deleted.
+	// Until Sveltos has taken up LeavePolicies on every cluster the profile
+	// matches, each in that cluster's own ClusterSummary, nothing is deleted.
+	a, b := "SveltosCluster:projectsveltos/a", "SveltosCluster:projectsveltos/a "+"SveltosCluster:projectsveltos/b"
 	for _, c := range []struct{ summaries, fails, matched, says string }{
-		{"s-a=LeavePolicies s-b=WithdrawPolicies", "", "", "has not taken up LeavePolicies on p-a's clusters"},
-		{"s-a=", "", "", "has not taken up LeavePolicies on p-a's clusters"},
-		{"s-a=LeavePolicies", "", "a b", "has not taken up LeavePolicies on p-a's clusters"},
-		{"", "yes", "", "could not read p-a's ClusterSummaries, so it is not deleted"},
+		{"Sveltos:projectsveltos/a=LeavePolicies Sveltos:projectsveltos/b=WithdrawPolicies", "", b, "(still waiting on Sveltos:projectsveltos/b)"},
+		{"Sveltos:projectsveltos/a=", "", a, "(still waiting on Sveltos:projectsveltos/a)"},
+		{"Sveltos:projectsveltos/a=LeavePolicies", "", b, "(still waiting on Sveltos:projectsveltos/b)"},
+		// As many summaries as clusters, but one is of a cluster the
+		// profile no longer matches.
+		{"Sveltos:projectsveltos/a=LeavePolicies Sveltos:projectsveltos/c=LeavePolicies", "", b, "(still waiting on Sveltos:projectsveltos/b)"},
+		// A summary of another kind of cluster with the same name.
+		{"Capi:projectsveltos/a=LeavePolicies", "", a, "(still waiting on Sveltos:projectsveltos/a)"},
+		{"", "summaries", a, "could not read p-a's ClusterSummaries, so it is not deleted"},
+		{"", "profile", a, "could not read p-a, so it is not deleted"},
+		// A read that fails is not taken for a delivery profile already gone.
+		{"", "read", a, "kubectl get clusterprofile p-a failed, so the script stops here"},
 	} {
-		summaries, summariesFail, matched = c.summaries, c.fails, c.matched
+		summaries, matched = c.summaries, c.matched
+		summariesFail, matchedFail, readFails = map[bool]string{true: "yes"}[c.fails == "summaries"], map[bool]string{true: "yes"}[c.fails == "profile"], map[bool]string{true: "yes"}[c.fails == "read"]
 		out, changed, err = run("yes")
 		if err == nil || !strings.Contains(out, c.says) || strings.Contains(changed, "delete") || strings.Contains(changed, "apply") {
-			t.Errorf("summaries %q, failing %q: nothing is deleted (err %v):\n%s\nkubectl changed:\n%s", c.summaries, c.fails, err, out, changed)
+			t.Errorf("summaries %q, matched %q, failing %q: nothing is deleted (err %v):\n%s\nkubectl changed:\n%s", c.summaries, c.matched, c.fails, err, out, changed)
 		}
 	}
-	summaries, summariesFail, matched = "", "", "a"
+	summaries, summariesFail, matched, matchedFail, readFails = "", "", a, "", ""
 	out, changed, err = run("yes")
 	want := []string{
 		`patch clusterprofile p-a --type merge -p {"spec":{"stopMatchingBehavior":"LeavePolicies"}}`,
@@ -1413,7 +1430,7 @@ func TestProfilesSomethingElseApplies(t *testing.T) {
 		t.Errorf("the plan should say a live profile is applied by Flux, and how to hand it over: %v", plan.Notes)
 	}
 	handover := HandoverScript(plan)
-	guard := strings.Index(handover, "k get clusterprofile p >/dev/null 2>&1 && fail")
+	guard := strings.Index(handover, "! found clusterprofile p || fail")
 	if guard < 0 || guard > strings.Index(handover, "k patch clusterprofile p") {
 		t.Errorf("handover.sh should stop, before changing anything, while Flux still applies the profile:\n%s", handover)
 	}

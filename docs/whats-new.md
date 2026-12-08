@@ -46,9 +46,14 @@ walkthrough.
   `--management-release` it stops: the root profile would apply the
   delivery profiles again.
 - Both scripts now wait until Sveltos has taken up `LeavePolicies` on each
-  of a profile's clusters before deleting it, where `handover.sh` waited a
-  fixed 20 seconds, and stop rather than delete if it has not in two
-  minutes.
+  of a profile's clusters, in that cluster's own ClusterSummary, before
+  deleting it, where `handover.sh` waited a fixed 20 seconds. They stop
+  rather than delete if it has not in two minutes, naming the clusters
+  still waited on, or if the profile or its summaries cannot be read.
+- Both scripts tell an object that is not there from one they cannot
+  read. A read that fails, with the API server out of reach, now stops
+  them; before, `handover.sh` took it for a live profile already gone,
+  skipped deleting it, and applied the delivery profiles beside it.
 - `cub sveltos compare --fields` dry-runs each released object on the
   cluster as a server-side apply under its own field manager, and names
   each field the handover would take from someone else, with its value

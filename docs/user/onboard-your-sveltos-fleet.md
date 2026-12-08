@@ -510,7 +510,11 @@ MGMT_CONTEXT=<kubectl context of your management cluster> bash onboard/rollback.
 Each delivery profile is gone before a live profile comes back, so no
 object has two profiles managing it. If Sveltos has not taken up
 `LeavePolicies` on a profile's clusters within two minutes, either script
-stops rather than delete it; run it again once it has. Each copy
+stops rather than delete it, and names the clusters it waited on; run it
+again once it has. Each cluster the profile matches must have its own
+ClusterSummary with `LeavePolicies`. A read that fails, with the API
+server out of reach, stops either script too, rather than reading as an
+object already gone. Each copy
 `rollback.sh` applies is moved aside, into
 `handover-state/rolled-back-<time>/`, so running it again changes nothing.
 

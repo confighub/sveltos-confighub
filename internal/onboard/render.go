@@ -739,6 +739,7 @@ func HandoverScript(plan *Plan) string {
 		`cd "$(dirname "$0")"`,
 		`k() { kubectl ${MGMT_CONTEXT:+--context "$MGMT_CONTEXT"} "$@"; }`,
 		`fail() { echo "handover.sh: $*" >&2; exit 1; }`,
+		foundHelper,
 		`watch_health() { [ -f "$1" ] || return 0; k apply -f "$1" || echo "Sveltos's ClusterHealthCheck is not installed here, so health is checked only when Sveltos deploys"; }`,
 		`again="export again, then plan and apply again"`,
 		"# unchanged <profile> <uid> <generation>: the profile is as exported, or gone.",
@@ -746,7 +747,8 @@ func HandoverScript(plan *Plan) string {
 		"# one generation on.",
 		`unchanged() {`,
 		`  local now uid gen leave`,
-		`  now=$(k get clusterprofile "$1" -o jsonpath='{.metadata.uid} {.metadata.generation} {.spec.stopMatchingBehavior}' 2>/dev/null) || return 0`,
+		`  found clusterprofile "$1" || return 0`,
+		`  now=$(k get clusterprofile "$1" -o jsonpath='{.metadata.uid} {.metadata.generation} {.spec.stopMatchingBehavior}') || fail "could not read $1"`,
 		`  read -r uid gen leave <<<"$now"`,
 		`  [ "$uid" = "$2" ] || fail "$1 is not the profile you exported: it was deleted and made again; $again"`,
 		`  [ "$gen" = "$3" ] && return 0`,
@@ -756,14 +758,16 @@ func HandoverScript(plan *Plan) string {
 		"# reaches <profile> <clusters>: the profile reaches exactly the clusters planned, or is gone.",
 		`reaches() {`,
 		`  local now`,
-		`  now=$(k get clusterprofile "$1" -o jsonpath='{range .status.matchingClusters[*]}{.kind}/{.namespace}/{.name}{"\n"}{end}' 2>/dev/null) || return 0`,
+		`  found clusterprofile "$1" || return 0`,
+		`  now=$(k get clusterprofile "$1" -o jsonpath='{range .status.matchingClusters[*]}{.kind}/{.namespace}/{.name}{"\n"}{end}') || fail "could not read $1"`,
 		`  now=$(sort <<<"$now" | sed '/^$/d' | paste -sd' ' -)`,
 		`  [ "$now" = "$2" ] || fail "$1 reaches ${now:-no cluster} now, not the clusters planned ($2); $again"`,
 		`}`,
 		"# policies <namespace> <name> <resourceVersion>: the ConfigMap is as exported.",
 		`policies() {`,
 		`  local now`,
-		`  now=$(k get configmap -n "$1" "$2" -o jsonpath='{.metadata.resourceVersion}' 2>/dev/null) || fail "ConfigMap $1/$2 is gone; $again"`,
+		`  found configmap -n "$1" "$2" || fail "ConfigMap $1/$2 is gone; $again"`,
+		`  now=$(k get configmap -n "$1" "$2" -o jsonpath='{.metadata.resourceVersion}') || fail "could not read ConfigMap $1/$2"`,
 		`  [ "$now" = "$3" ] || fail "ConfigMap $1/$2 has changed since you exported it, so ConfigHub holds other policies than the clusters run; $again"`,
 		`}`,
 		"# compare <cluster> <release> <space> <unit>: what ConfigHub released for the",
@@ -775,7 +779,7 @@ func HandoverScript(plan *Plan) string {
 		"# clusters Sveltos reaches at an address only the management cluster can.",
 		`compare() { ${SVELTOS:-cub sveltos} compare ${MGMT_CONTEXT:+--kube-context "$MGMT_CONTEXT"} ${CLUSTER_KUBECONFIGS:+--kubeconfig-dir "$CLUSTER_KUBECONFIGS"} --cluster "$1" --release "$2" --space "$3" --unit "$4" --fields || differs=1; }`,
 		`differs=`,
-		fmt.Sprintf(`k get secret -n %s %s >/dev/null 2>&1 || fail "the gateway Secret is missing: run apply.sh first"`, secretNamespace, gatewaySecretName(plan.TargetsSpace)),
+		fmt.Sprintf(`found secret -n %s %s || fail "the gateway Secret is missing: run apply.sh first"`, secretNamespace, gatewaySecretName(plan.TargetsSpace)),
 	}
 	L = append(L, "", "echo "+q("== what was planned is what is live"))
 	for _, p := range live {
@@ -784,7 +788,7 @@ func HandoverScript(plan *Plan) string {
 				continue
 			}
 			if m.ManagedBy != "" {
-				L = append(L, fmt.Sprintf("k get clusterprofile %s >/dev/null 2>&1 && fail %s", m.Name, q(fmt.Sprintf("%s is applied by %s, which would apply it again once deleted: set stopMatchingBehavior: LeavePolicies on it there, let that apply, then remove it there, and run handover.sh again", m.Name, m.ManagedBy))))
+				L = append(L, fmt.Sprintf("! found clusterprofile %s || fail %s", m.Name, q(fmt.Sprintf("%s is applied by %s, which would apply it again once deleted: set stopMatchingBehavior: LeavePolicies on it there, let that apply, then remove it there, and run handover.sh again", m.Name, m.ManagedBy))))
 			}
 			if m.UID != "" && m.Generation != "" {
 				L = append(L, line("unchanged", m.Name, m.UID, m.Generation))
@@ -873,7 +877,7 @@ func HandoverScript(plan *Plan) string {
 		m := h.member
 		L = append(L, "",
 			"echo "+q("== "+m.Name),
-			fmt.Sprintf("if ! k get clusterprofile %s >/dev/null 2>&1; then", m.Name),
+			fmt.Sprintf("if ! found clusterprofile %s; then", m.Name),
 			"  echo "+q(m.Name+" is already gone"),
 			"else",
 			"  "+line("save_profile", m.Name),
@@ -992,6 +996,7 @@ func RollbackScript(plan *Plan) string {
 		`cd "$(dirname "$0")"`,
 		`k() { kubectl ${MGMT_CONTEXT:+--context "$MGMT_CONTEXT"} "$@"; }`,
 		`fail() { echo "rollback.sh: $*" >&2; exit 1; }`,
+		foundHelper,
 		`mkdir -p handover-state`,
 		`log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "rollback: $*" >> handover-state/handover.log; }`,
 		leftHelper,
@@ -1005,20 +1010,20 @@ func RollbackScript(plan *Plan) string {
 	}
 	L = append(L, "", "echo "+q("== what handover.sh saved"))
 	for _, m := range members {
-		L = append(L, fmt.Sprintf("[ -s handover-state/clusterprofile_%s.yaml ] || k get clusterprofile %s >/dev/null 2>&1 || fail %s", m.Name, m.Name,
+		L = append(L, fmt.Sprintf("[ -s handover-state/clusterprofile_%s.yaml ] || found clusterprofile %s || fail %s", m.Name, m.Name,
 			q(fmt.Sprintf("%s is gone and handover-state/clusterprofile_%s.yaml is not here, so there is nothing to apply again: run rollback.sh from the directory handover.sh ran in", m.Name, m.Name))))
 	}
 	L = append(L, "", "echo "+q("== the delivery profiles step aside"))
 	for _, d := range delivery {
 		L = append(L,
-			fmt.Sprintf("if k get clusterprofile %s >/dev/null 2>&1; then", d),
+			fmt.Sprintf("if found clusterprofile %s; then", d),
 			fmt.Sprintf(`  k patch clusterprofile %s --type merge -p '{"spec":{"stopMatchingBehavior":"LeavePolicies"}}'`, d),
 			"  log "+q(d+": set to LeavePolicies"),
 			"fi")
 	}
 	for _, d := range delivery {
 		L = append(L,
-			fmt.Sprintf("if k get clusterprofile %s >/dev/null 2>&1; then", d),
+			fmt.Sprintf("if found clusterprofile %s; then", d),
 			"  "+line("left", d),
 			fmt.Sprintf("  k delete clusterprofile %s --wait=true --timeout=5m", d),
 			"  log "+q(d+": deleted, leaving everything it deployed in place"),
@@ -1027,7 +1032,7 @@ func RollbackScript(plan *Plan) string {
 	L = append(L, "", "echo "+q("== the live profiles, as they were"),
 		"for f in handover-state/configmap_*.yaml; do",
 		`  [ -s "$f" ] || continue`,
-		`  if ! k get -f "$f" >/dev/null 2>&1; then k create -f "$f"; log "put back the ConfigMap in $f"; fi`,
+		`  if ! found -f "$f"; then k create -f "$f"; log "put back the ConfigMap in $f"; fi`,
 		"done")
 	for _, m := range members {
 		f := "handover-state/clusterprofile_" + m.Name + ".yaml"
@@ -1082,27 +1087,43 @@ var stateHelpers = []string{
 	leftHelper,
 }
 
+// foundHelper tells an object that is not there from one that cannot be read:
+// handover.sh and rollback.sh decide what to delete and apply by what is there,
+// so a read that fails (an API server out of reach) stops them, rather than
+// reading as gone.
+const foundHelper = `# found <kubectl get arguments>: whether the object is there. A read that fails
+# for any other reason stops the script.
+found() {
+  local n
+  n=$(k get "$@" --ignore-not-found -o name) || fail "kubectl get $* failed, so the script stops here; run it again once the cluster can be read"
+  [ -n "$n" ]
+}`
+
 // leftHelper waits until Sveltos has copied LeavePolicies to each of a
 // profile's ClusterSummaries, which decide what deleting the profile does on
 // each cluster: one per cluster the profile matches, each named with its
 // value, so a summary missing or without the field is waited for. A read that
 // fails stops the script.
 const leftHelper = `# left <profile>: wait until Sveltos has taken up LeavePolicies on each of the
-# clusters the profile matches (each ClusterSummary carries it), so deleting
-# the profile leaves what it deployed.
+# clusters the profile matches (each one's ClusterSummary carries it), so
+# deleting the profile leaves what it deployed. Each cluster is matched to its
+# own summary by type, namespace and name.
 left() {
-  local i matched summaries pending
+  local i c matched summaries pending
   for i in $(seq 1 60); do
-    matched=$(k get clusterprofile "$1" -o jsonpath='{range .status.matchingClusters[*]}{.name}{"\n"}{end}') || fail "could not read $1, so it is not deleted"
-    summaries=$(k get clustersummary -A -l projectsveltos.io/cluster-profile-name="$1" -o jsonpath='{range .items[*]}{.metadata.name}={.spec.clusterProfileSpec.stopMatchingBehavior}{"\n"}{end}') || fail "could not read $1's ClusterSummaries, so it is not deleted"
-    pending=$(sed '/^$/d' <<<"$summaries" | grep -v '=LeavePolicies$' || true)
-    if [ -z "$pending" ] && [ "$(grep -c . <<<"$summaries" || true)" -ge "$(grep -c . <<<"$matched" || true)" ]; then
-      log "$1: Sveltos has taken up LeavePolicies on $(grep -c . <<<"$summaries" || true) cluster(s), after $(( (i - 1) * 2 ))s"
+    matched=$(k get clusterprofile "$1" -o jsonpath='{range .status.matchingClusters[*]}{.kind}:{.namespace}/{.name}{"\n"}{end}') || fail "could not read $1, so it is not deleted"
+    summaries=$(k get clustersummary -A -l projectsveltos.io/cluster-profile-name="$1" -o jsonpath='{range .items[*]}{.spec.clusterType}:{.spec.clusterNamespace}/{.spec.clusterName}={.spec.clusterProfileSpec.stopMatchingBehavior}{"\n"}{end}') || fail "could not read $1's ClusterSummaries, so it is not deleted"
+    pending=$( { sed -n '/=LeavePolicies$/!s/=.*//p' <<<"$summaries"
+      for c in $(sed -e 's/^SveltosCluster:/Sveltos:/' -e 's/^Cluster:/Capi:/' <<<"$matched"); do
+        grep -qxF "$c=LeavePolicies" <<<"$summaries" || echo "$c"
+      done; } | sort -u)
+    if [ -z "$pending" ]; then
+      log "$1: Sveltos has taken up LeavePolicies on $(grep -c . <<<"$matched" || true) cluster(s), after $(( (i - 1) * 2 ))s"
       return 0
     fi
     sleep 2
   done
-  fail "Sveltos has not taken up LeavePolicies on $1's clusters in two minutes, so $1 is not deleted: deleting it now could withdraw what it deployed. Run this script again once it has."
+  fail "Sveltos has not taken up LeavePolicies on $1's clusters in two minutes (still waiting on ${pending//$'\n'/ }), so $1 is not deleted: deleting it now could withdraw what it deployed. Run this script again once it has."
 }`
 
 // recordHelpers marks where apply.sh defines record and publish_record, which
