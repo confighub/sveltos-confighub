@@ -30,7 +30,9 @@ walkthrough.
 ## 0.16.1, 2026-12-08
 
 **Works with ConfigHub and `cub` v0.11.33.** Two changes there stopped
-onboarding, both found recording the handover against ConfigHub (#88).
+onboarding, both found recording the handover against ConfigHub (#88), and
+Kyverno checks now go through a function bot on a Channel, as workers are
+gone.
 
 - `cub unit create` no longer takes `--target`: a unit takes its Space's
   release Target. `apply.sh` stopped at step 4, making the management
@@ -47,6 +49,14 @@ onboarding, both found recording the handover against ConfigHub (#88).
   `ACCEPT_DIFFERENCES` says.
 - The note on a gateway Secret that held a worker's credential says to
   delete the old worker only with a `cub` that still has workers.
+- `cub sveltos check` takes `--channel <space>/<channel>` for a function
+  ConfigHub does not have built in, such as `vet-kyverno-server`: ConfigHub
+  removed workers in v0.10.0, and a function bot that claims a Channel runs
+  such a function now. `--worker` says so and stops. The [policy checks
+  guide](user/policy-checks.md) sets the check up with the bot from
+  ConfigHub's admission-webhook example, and gives what ConfigHub documents
+  for a trigger whose bot is away: it holds the change, where a worker's
+  trigger let it through (that is not measured here yet).
 - Recorded against ConfigHub: `handover.sh` named a cpu request set by
   `kubectl edit`, with its manager, and stopped; with
   `ACCEPT_DIFFERENCES=yes` the delivery profile put it back within a minute
