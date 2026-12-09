@@ -73,6 +73,7 @@ plugin installation stays CLI-only.
 | `cub sveltos plan` | Reads your Sveltos ClusterProfiles and clusters, and shows what ConfigHub would hold. **Changes nothing**, and needs no cluster. It works without an account; signed in, it asks ConfigHub which registry Sveltos fetches from. |
 | `cub sveltos apply` | Writes the plan out as files and a script, `apply.sh`, for you to read and then run. Writes `handover.sh` and `rollback.sh` too, if your profiles are live. With `--management-release`, the management cluster takes its delivery profiles from ConfigHub through one root profile, as Argo CD's app of apps does. |
 | `cub sveltos compare` | Checks that what ConfigHub will deliver to a cluster is exactly what Helm installed there, and with `--fields` names each field someone set on the cluster since. `handover.sh` runs it for you. |
+| `cub sveltos without-secrets` | Drops the Secrets from a chart's rendering, for a chart upgrade: ConfigHub holds no Secret value, and the delivery profiles read a chart's Secrets from the management cluster. |
 | `cub sveltos status` | Tells ConfigHub what Sveltos delivered to each cluster: synced, healthy, and which release it runs. |
 | `cub sveltos facts` | Stores each cluster's facts on its Target: Kubernetes version, CRDs, storage and ingress classes. `apply.sh` runs it for you. |
 | `cub sveltos watch` | Proposes variants for each cluster that joins, and releases them once a person approves in ConfigHub. Has Sveltos deliver again to a cluster rebuilt under the same name. |

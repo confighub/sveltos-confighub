@@ -27,6 +27,9 @@ type componentRendering struct {
 	// departures are what each pinned class holds differently from the root,
 	// by class value.
 	departures map[string][]Departure
+	// secrets are the Secrets each member's charts render, by member name,
+	// which no unit holds.
+	secrets map[string][]ChartSecret
 	// root is the member whose rendering the base holds.
 	root     int
 	charts   int
@@ -108,6 +111,25 @@ func renderComponent(name string, members []memberDoc, configMaps map[string]Doc
 		}
 		if len(other) > 0 {
 			out.notes = append(out.notes, fmt.Sprintf("%s's chart %s has %s for upgrade, delete or test%s. They are left out, as helm template --no-hooks leaves them out, because only Helm runs them.", root.name, u.Chart.Release, count(len(other), "Helm hook"), jobsAmong(u.Hooks)))
+		}
+	}
+	out.secrets = map[string][]ChartSecret{}
+	for i, m := range members {
+		for _, u := range renders[i] {
+			if len(u.Secrets) == 0 {
+				continue
+			}
+			s := ChartSecret{Name: chartSecretName(m.name, u.Slug), Unit: u.Slug, Objects: u.Secrets, text: u.secretText}
+			out.secrets[m.name] = append(out.secrets[m.name], s)
+			var shown []string
+			for _, o := range u.Secrets {
+				shown = append(shown, o.Shown())
+			}
+			if len(s.Name) > 253 {
+				out.problems = append(out.problems, fmt.Sprintf("%s's chart %s renders %s, which are kept out of ConfigHub in a Secret named for the profile and the chart, and %s is longer than a Secret's name can be", m.name, u.Chart.Release, strings.Join(shown, ", "), s.Name))
+				continue
+			}
+			out.notes = append(out.notes, fmt.Sprintf("%s's chart %s renders %s. ConfigHub holds the rest of the chart and no Secret value: the delivery profiles of %s read them from Secret %s/%s on the management cluster, which apply.sh writes from the chart's values.", m.name, u.Chart.Release, strings.Join(shown, ", "), m.name, secretNamespace, s.Name))
 		}
 	}
 	out.departures = map[string][]Departure{}

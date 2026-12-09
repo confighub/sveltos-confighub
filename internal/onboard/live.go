@@ -61,6 +61,10 @@ type LiveCheck struct {
 	ClusterKind, ClusterNamespace, Cluster string
 	ReleaseNamespace, Release              string
 	Space, Unit                            string
+	// ChartSecrets, when set, names the management cluster's Secret, as
+	// <namespace>/<name>, that holds the Secrets the chart renders, which
+	// ConfigHub does not hold; they are compared with the rest.
+	ChartSecrets string
 	// Fields, when set, also dry-run applies each released object on the
 	// cluster, and names who set each field the handover would change.
 	Fields bool
@@ -112,7 +116,11 @@ func CompareLive(run Runner, hub Hub, c LiveCheck) (LiveResult, error) {
 	if err != nil {
 		return LiveResult{}, fmt.Errorf("reading Helm's record on the cluster: %w. If the cluster's API server is at an address only the management cluster reaches, put a kubeconfig that reaches it at <dir>/%s.kubeconfig and set CLUSTER_KUBECONFIGS=<dir>", err, c.Cluster)
 	}
-	r, stored, err := compareRelease(hub, c, out)
+	secrets, err := chartSecrets(kubectl, c.ChartSecrets)
+	if err != nil {
+		return LiveResult{}, err
+	}
+	r, stored, err := compareRelease(hub, c, out, secrets)
 	if err != nil || r.Skipped != "" || !c.Fields {
 		return r, err
 	}
@@ -269,7 +277,10 @@ func changedFields(kubectl func(...string) ([]byte, error), dryRun []string, con
 		}
 		was, ok1 := fieldValue(before, c.path)
 		would, ok2 := fieldValue(after, c.path)
-		if ok1 && ok2 && reflect.DeepEqual(was, would) {
+		// The same value, or absent before and after: a release that states a
+		// field as null, as a chart can render an unset value, conflicts with
+		// whoever owns it and changes nothing.
+		if ok1 == ok2 && (!ok1 || reflect.DeepEqual(was, would)) {
 			continue
 		}
 		if strings.Contains(c.path, ".env[") {
@@ -614,7 +625,7 @@ func sveltosKubeconfig(kubectl func(...string) ([]byte, error), c LiveCheck) (st
 
 // compareRelease compares Helm's deployed record of the release with what
 // ConfigHub last released for the variant's unit.
-func compareRelease(hub Hub, c LiveCheck, out []byte) (LiveResult, []byte, error) {
+func compareRelease(hub Hub, c LiveCheck, out, secrets []byte) (LiveResult, []byte, error) {
 	var releases struct {
 		Items []struct {
 			Data map[string]string `json:"data"`
@@ -642,9 +653,58 @@ func compareRelease(hub Hub, c LiveCheck, out []byte) (LiveResult, []byte, error
 	if err != nil {
 		return LiveResult{}, nil, err
 	}
+	if len(secrets) > 0 {
+		if len(stored) > 0 && !bytes.HasSuffix(stored, []byte("\n")) {
+			stored = append(stored, '\n')
+		}
+		stored = append(append(stored, "---\n"...), secrets...)
+	}
 	cmp, err := chartrender.Compare([]byte(manifest), stored, c.ReleaseNamespace)
 	if err != nil {
 		return LiveResult{}, nil, err
 	}
 	return LiveResult{Comparison: cmp}, stored, nil
+}
+
+// chartSecrets reads the Secrets a chart renders from the management
+// cluster's Secret that holds them for its delivery profiles, every key's
+// content in turn; nothing when ref is empty.
+func chartSecrets(kubectl func(...string) ([]byte, error), ref string) ([]byte, error) {
+	if ref == "" {
+		return nil, nil
+	}
+	ns, name, ok := strings.Cut(ref, "/")
+	if !ok || ns == "" || name == "" {
+		return nil, fmt.Errorf("--chart-secrets names a Secret as <namespace>/<name>, not %q", ref)
+	}
+	out, err := kubectl("get", "secret", "-n", ns, name, "-o", "json")
+	if err != nil {
+		return nil, fmt.Errorf("reading Secret %s, which holds the Secrets the chart renders, on the management cluster: %w. apply.sh writes it: run apply.sh first", ref, err)
+	}
+	var s struct {
+		Data map[string]string `json:"data"`
+	}
+	if err := json.Unmarshal(out, &s); err != nil {
+		return nil, fmt.Errorf("reading Secret %s: %w", ref, err)
+	}
+	keys := make([]string, 0, len(s.Data))
+	for k := range s.Data {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var all []byte
+	for _, k := range keys {
+		b, err := base64.StdEncoding.DecodeString(s.Data[k])
+		if err != nil {
+			return nil, fmt.Errorf("Secret %s key %s is not base64", ref, k)
+		}
+		if len(all) > 0 {
+			if !bytes.HasSuffix(all, []byte("\n")) {
+				all = append(all, '\n')
+			}
+			all = append(all, "---\n"...)
+		}
+		all = append(all, b...)
+	}
+	return all, nil
 }

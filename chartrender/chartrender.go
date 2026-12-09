@@ -272,13 +272,17 @@ func helmError(stderr string, err error) string {
 	return text
 }
 
-// doc is what Helm says of one rendered object: enough to find Namespaces and hooks.
+// doc is what Helm says of one rendered object: enough to find Namespaces,
+// hooks and Secrets, in a List too.
 type doc struct {
 	Kind     string `yaml:"kind"`
 	Metadata struct {
 		Name        string            `yaml:"name"`
 		Annotations map[string]string `yaml:"annotations"`
 	} `yaml:"metadata"`
+	Items []struct {
+		Kind string `yaml:"kind"`
+	} `yaml:"items"`
 }
 
 // docsOf reads a multi-document rendering.
@@ -380,6 +384,61 @@ func DropStrayLines(data []byte) []byte {
 		out = append(out, l...)
 	}
 	return out
+}
+
+// SplitSecrets splits a multi-document rendering into its Secrets and the
+// rest, each byte for byte as rendered and in the rendering's order, so the
+// rest can be stored without any Secret value in it. A List holding a Secret
+// is refused rather than kept whole in the rest.
+func SplitSecrets(data []byte) (rest, secrets []byte, err error) {
+	var chunks [][]byte
+	var chunk []byte
+	for _, l := range bytes.SplitAfter(data, []byte("\n")) {
+		if len(l) == 0 {
+			continue
+		}
+		if documentStart(l) && len(chunk) > 0 {
+			chunks = append(chunks, chunk)
+			chunk = nil
+		}
+		chunk = append(chunk, l...)
+	}
+	if len(chunk) > 0 {
+		chunks = append(chunks, chunk)
+	}
+	for _, c := range chunks {
+		docs, err := docsOf(c)
+		if err != nil {
+			return nil, nil, err
+		}
+		secret := false
+		for _, d := range docs {
+			if d.Kind == "Secret" {
+				secret = true
+			}
+			for _, item := range d.Items {
+				if item.Kind == "Secret" {
+					return nil, nil, fmt.Errorf("%s %s holds a Secret, which cannot be told apart from the rest of the list", d.Kind, d.Metadata.Name)
+				}
+			}
+		}
+		if secret && len(docs) > 1 {
+			return nil, nil, errors.New("a Secret shares a YAML document with other objects")
+		}
+		if secret {
+			secrets = append(secrets, c...)
+		} else {
+			rest = append(rest, c...)
+		}
+	}
+	return rest, secrets, nil
+}
+
+// documentStart is a line that starts a YAML document: three dashes, alone
+// or before a space and whatever follows, such as a comment.
+func documentStart(l []byte) bool {
+	l = bytes.TrimRight(l, "\r\n")
+	return string(l) == "---" || bytes.HasPrefix(l, []byte("--- ")) || bytes.HasPrefix(l, []byte("---\t"))
 }
 
 var slugInvalid = regexp.MustCompile(`[^a-z0-9-]+`)

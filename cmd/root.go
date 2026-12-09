@@ -2,6 +2,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/confighub/sveltos-confighub/chartrender"
 	"github.com/confighub/sveltos-confighub/internal/onboard"
 )
 
@@ -306,6 +308,7 @@ Guide: https://github.com/confighub/sveltos-confighub/blob/main/docs/user/onboar
 	compare.Flags().StringVar(&release, "release", "", "the Helm release, as <namespace>/<name>")
 	compare.Flags().StringVar(&lc.Space, "space", "", "the variant's Space")
 	compare.Flags().StringVar(&lc.Unit, "unit", "", "the chart's unit")
+	compare.Flags().StringVar(&lc.ChartSecrets, "chart-secrets", "", "the management cluster's Secret, as <namespace>/<name>, holding the Secrets the chart renders, which ConfigHub does not hold; handover.sh names it")
 	compare.Flags().BoolVar(&lc.Fields, "fields", false, "also dry-run apply each released object on the cluster, and name who set each field the handover would change (a person's kubectl edit, an operator, an autoscaler)")
 
 	var so onboard.StatusOptions
@@ -761,7 +764,52 @@ kubeconfig that reaches it at <dir>/<cluster>.kubeconfig, with --kubeconfigs.`,
 	factsCmd.Flags().StringVar(&fo.KubeconfigDir, "kubeconfigs", "", "a directory of <cluster>.kubeconfig files for clusters only the management cluster reaches")
 	factsCmd.Flags().BoolVar(&fo.DryRun, "dry-run", false, "print the facts and store nothing")
 
-	root.AddCommand(plan, apply, compare, status, watchCmd, checkCmd, impactCmd, factsCmd, newUICommand(), versionCmd)
+	var secretsTo string
+	withoutSecrets := &cobra.Command{
+		Use:   "without-secrets [--secrets-to <file>] < rendering > unit.yaml",
+		Short: "Drop the Secrets from a chart's rendering, so a chart upgrade stores no Secret value in ConfigHub",
+		Long: `without-secrets reads a chart's rendering, as helm template prints it, and
+prints it again without its Secrets, each other object as it was. cub sveltos
+keeps the Secrets a chart renders out of ConfigHub: the delivery profiles read
+them from a Secret on the management cluster that apply.sh writes, and the
+command apply.sh notes above a chart's unit, for its next upgrade, ends with
+this one. It names on stderr each Secret it drops, by its keys, never its
+values. --secrets-to writes the Secrets to a file only you can read, for the
+management cluster's Secret: an upgrade that changes them changes that Secret
+too, and every cluster the profile delivers to takes it at once.`,
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			in, err := io.ReadAll(c.InOrStdin())
+			if err != nil {
+				return err
+			}
+			if len(bytes.TrimSpace(in)) == 0 {
+				return fmt.Errorf("it read nothing: did the rendering fail?")
+			}
+			rest, secrets, err := chartrender.SplitSecrets(in)
+			if err != nil {
+				return err
+			}
+			for _, s := range onboard.SecretsShown(secrets) {
+				fmt.Fprintf(c.ErrOrStderr(), "dropped %s\n", s)
+			}
+			if secretsTo != "" && len(secrets) == 0 {
+				fmt.Fprintf(c.ErrOrStderr(), "the rendering holds no Secret, so %s is not written\n", secretsTo)
+			} else if secretsTo != "" {
+				if err := os.WriteFile(secretsTo, bytes.TrimPrefix(secrets, []byte("---\n")), 0o600); err != nil {
+					return err
+				}
+				if err := os.Chmod(secretsTo, 0o600); err != nil {
+					return err
+				}
+			}
+			_, err = c.OutOrStdout().Write(rest)
+			return err
+		},
+	}
+	withoutSecrets.Flags().StringVar(&secretsTo, "secrets-to", "", "also write the Secrets it drops to this file, readable by you alone")
+
+	root.AddCommand(plan, apply, compare, withoutSecrets, status, watchCmd, checkCmd, impactCmd, factsCmd, newUICommand(), versionCmd)
 	return root
 }
 
