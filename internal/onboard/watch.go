@@ -24,6 +24,9 @@ type WatchOptions struct {
 	// Out is the directory apply wrote, which the watcher writes again when a
 	// cluster joins, and whose apply.sh it runs.
 	Out string
+	// KubeconfigDir holds <cluster>.kubeconfig for a cluster whose API server
+	// only the management cluster reaches, to read its kube-system UID.
+	KubeconfigDir string
 	// Plan is the options the fleet was planned with.
 	Plan Options
 	// Profiles are the profiles apply saved, in profiles.yaml.
@@ -60,10 +63,19 @@ type WatchReport struct {
 	// Ran says apply.sh ran, and Output is what it printed.
 	Ran    bool
 	Output []byte
-	// Recorded are the problems writing JoinAnnotation, which do not stop
-	// the proposal.
+	// Recorded are the problems writing JoinAnnotation or
+	// ClusterUIDAnnotation on a variant Space, which stop nothing.
 	Recorded []string
+	// Rebuilt are the variants whose cluster was rebuilt under the same name
+	// since the last look, with the delivery profiles marked for each.
+	Rebuilt []Rebuild
+	// Unreached are clusters whose kube-system UID could not be read, each
+	// said once until the reason changes.
+	Unreached []Unreached
 }
+
+// Unreached is a cluster whose kube-system UID could not be read, and why.
+type Unreached struct{ Cluster, Why string }
 
 // Watcher looks at the fleet again and again, remembering the last plan so a
 // fleet whose clusters have not changed is not rendered again.
@@ -76,6 +88,10 @@ type Watcher struct {
 	told map[string]bool
 	// approvals are each waiting order's approvals when apply.sh last ran.
 	approvals map[string]int
+	// unreached is why each cluster's kube-system UID was not read at the
+	// last look, and unmarked each variant whose rebuilt cluster's delivery
+	// profiles could not be marked, with the UID and why.
+	unreached, unmarked map[string]string
 }
 
 // NewWatcher is a watcher over one onboarded fleet.
@@ -86,7 +102,7 @@ func NewWatcher(run Runner, hub Hub, opts WatchOptions) *Watcher {
 	if opts.Script == nil {
 		opts.Script = runProposeOnly
 	}
-	return &Watcher{run: run, hub: hub, opts: opts, told: map[string]bool{}, approvals: map[string]int{}}
+	return &Watcher{run: run, hub: hub, opts: opts, told: map[string]bool{}, approvals: map[string]int{}, unreached: map[string]string{}, unmarked: map[string]string{}}
 }
 
 func runProposeOnly(dir, context string) ([]byte, error) {
@@ -121,11 +137,13 @@ func (w *Watcher) Once() (WatchReport, error) {
 		return report, err
 	}
 	labels := map[string]map[string]string{}
+	clusters := map[string]Cluster{}
 	var keys []string
 	for _, d := range clusterDocs {
 		if isClusterKind(d.Value) {
 			c := clusterOf(d.Value)
 			labels[c.Key] = c.Labels
+			clusters[c.Key] = c
 			keys = append(keys, c.Key+" "+fmt.Sprint(sortedLabels(c.Labels)))
 		}
 	}
@@ -162,9 +180,14 @@ func (w *Watcher) Once() (WatchReport, error) {
 		return report, fmt.Errorf("reading the Spaces: %w", err)
 	}
 	exists := map[string]bool{}
+	bySlug := map[string]HubSpace{}
 	for _, s := range spaces {
 		exists[s.Slug] = true
+		bySlug[s.Slug] = s
 	}
+	now := w.opts.Now().UTC().Format(time.RFC3339)
+	// A cluster rebuilt under the same name gets its variants delivered again.
+	w.rebuilt(plan, clusters, bySlug, now, &report)
 	releasedSlugs, err := w.hub.ReleasedSpaces(plan.Prefix + "-")
 	if err != nil {
 		return report, fmt.Errorf("reading the releases: %w", err)
@@ -173,7 +196,6 @@ func (w *Watcher) Once() (WatchReport, error) {
 	for _, s := range releasedSlugs {
 		released[s] = true
 	}
-	now := w.opts.Now().UTC().Format(time.RFC3339)
 	// apply.sh runs for a join, for a release order not made yet, and when a
 	// waiting order has approvals it did not have when apply.sh last ran. An
 	// order waiting on a person is otherwise only looked at.

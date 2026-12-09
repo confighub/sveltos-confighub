@@ -1,0 +1,123 @@
+# cub sveltos watch and a cluster rebuilt under the same name, 9 December 2026
+# (#148). Sveltos v1.18.0 on kind (examples/onboard/kind-fleet.mjs), real
+# ConfigHub and cub v0.11.33, Spaces under the prefix p148, deleted after the
+# run. cub sveltos built from this change while it was uncommitted on main at
+# e7612bb (the versions below show that commit), before the review's last
+# changes (clusters read in parallel, a failing mark said once, the pull-mode
+# reason), which the unit tests cover.
+#
+# The fleet was onboarded as in repave-v1.18.0-2026-12-08.log (demo/proof): a
+# live profile, podinfo, on the clusters labelled env=prod, exported, cub
+# sveltos apply, apply.sh, handover.sh. Then cub sveltos watch ran in the
+# background every 20 seconds, with --kubeconfigs pointing at the kubeconfigs
+# kind writes on this machine (Sveltos reaches the kind clusters at addresses
+# only the management cluster resolves). Its first look, at 07:12:01, recorded
+# each cluster's kube-system UID on its variant Space.
+#
+# Then prod-us was deleted (07:12:35) and created again, empty, under the same
+# name, and the fleet script registered it again (07:13:24), 49 seconds
+# later: the case Sveltos delivers nothing to (on 8 December, a rebuild like
+# it got nothing for five minutes). Sveltos never marked it down: the
+# SveltosCluster read Healthy with no connection failures and no events
+# throughout.
+#
+# - While prod-us was gone, the watcher said once that it could not reach it.
+# - At 07:13:22 it read the new kube-system UID, through the kubeconfig kind
+#   had just written, two seconds before the cluster was registered again with
+#   Sveltos. It marked podinfo-prod-us with
+#   profile.projectsveltos.io/redeploy=rebuilt-<new UID>, and recorded the
+#   rebuild on p148-podinfo-prod-us and in watch.log.
+# - podinfo's pods were on prod-us at the loop's second look, 10 seconds after
+#   the registration (created at about 07:13:33). The summary read Failed
+#   first, its health check having run before the pods were available, and
+#   Provisioned on the retry at 07:15:04; cub sveltos status then read Synced
+#   and Healthy on both clusters, and wrote it to ConfigHub.
+# - prod-eu was left alone: no mark, no new apply.
+#
+# The script read the Space annotations from the wrong JSON field, so the
+# lines "cluster-uid None" and the bare Space names under "the marks and the
+# record" show nothing; they were read again correctly after the run, below.
+# The watcher reached the clusters only through --kubeconfigs here: the path
+# through Sveltos's kubeconfig Secret is covered by the unit tests, not by
+# this run. $ONBOARD_DIR is the fleet's working directory.
+#
+
+
+##### versions  [07:09:37]
+  Version:    v0.11.33
+cub sveltos dev (none, unknown)
+e7612bb Sveltos v1.18.0 for the examples; the demo stays on v1.16.1 (measured) (#147)
+docker.io/projectsveltos/addon-controller:v1.18.0
+
+##### the live profile podinfo, before ConfigHub  [07:09:38]
+clusterprofile.config.projectsveltos.io/podinfo created
+2 podinfo* summaries Provisioned after 25s
+podinfo on prod-eu: Provisioned, applied 2026-12-09T07:09:58Z
+podinfo on prod-us: Provisioned, applied 2026-12-09T07:09:48Z
+
+##### export the fleet, plan, apply, hand over  [07:09:58]
+  MGMT_CONTEXT=<same context> bash onboard/handover.sh
+and back again, should you need to, from what handover.sh saved:
+  MGMT_CONTEXT=<same context> bash onboard/rollback.sh
+apply.sh exit 0
+handover.sh exit 0
+2 podinfo-prod* summaries Provisioned after 20s
+podinfo-prod-eu on prod-eu: Provisioned, applied 2026-12-09T07:11:45Z
+podinfo-prod-us on prod-us: Provisioned, applied 2026-12-09T07:11:45Z
+
+##### cub sveltos watch, every 20 seconds, in the background  [07:11:49]
+2026-12-09T07:12:01Z staging-eu: no profile selects it, so nothing is proposed
+2026-12-09T07:12:01Z 2 clusters selected, 2 variants: nothing to propose
+p148-podinfo-prod-eu cluster-uid None
+p148-podinfo-prod-us cluster-uid None
+prod-us kube-system uid: 904e97f0-75c2-4106-94ad-1ae9047091dc
+
+##### repave prod-us: deleted and created again, empty, and registered again at once  [07:12:35]
+Deleted nodes: ["ob-prod-us-control-plane"]
+Have a nice day! 👋
+[07:13:24] registering prod-us
+[07:13:24] fleet ready; kubeconfigs in $ONBOARD_DIR
+SveltosCluster prod-us: ready true, Healthy
+prod-us kube-system uid now: 082e4028-9123-4037-93da-3f697dfd80f7
+
+##### does podinfo come back to prod-us?  [07:13:24]
+podinfo pods on prod-us after 10s: 2
+
+##### what the watcher printed  [07:14:04]
+2026-12-09T07:12:01Z staging-eu: no profile selects it, so nothing is proposed
+2026-12-09T07:12:01Z 2 clusters selected, 2 variants: nothing to propose
+2026-12-09T07:12:41Z cannot tell whether prod-us was rebuilt: kubectl get namespace kube-system: The connection to the server 127.0.0.1:54406 was refused - did you specify the right host or port?
+2026-12-09T07:13:22Z prod-us was rebuilt (kube-system UID 082e4028-9123-4037-93da-3f697dfd80f7, was 904e97f0-75c2-4106-94ad-1ae9047091dc): marked podinfo-prod-us with profile.projectsveltos.io/redeploy=rebuilt-082e4028-9123-4037-93da-3f697dfd80f7, so Sveltos delivers p148-podinfo-prod-us again
+
+##### watch.log  [07:14:04]
+== 2026-12-09T07:13:22Z rebuilt: {"cluster":"prod-us","space":"p148-podinfo-prod-us","was":"904e97f0-75c2-4106-94ad-1ae9047091dc","now":"082e4028-9123-4037-93da-3f697dfd80f7","profiles":["podinfo-prod-us"],"mark":"rebuilt-082e4028-9123-4037-93da-3f697dfd80f7","foundAt":"2026-12-09T07:13:22Z"}
+
+##### the marks and the record  [07:14:04]
+podinfo-prod-eu: redeploy=
+podinfo-prod-us: redeploy=rebuilt-082e4028-9123-4037-93da-3f697dfd80f7
+p148-podinfo-prod-eu
+p148-podinfo-prod-us
+podinfo-prod-eu on prod-eu: Provisioned, applied 2026-12-09T07:11:45Z
+podinfo-prod-us on prod-us: Failed, applied 2026-12-09T07:13:43Z
+podinfo-c4fdfd856-68zlx   1/1   Running   0     31s
+podinfo-c4fdfd856-mkrsr   1/1   Running   0     31s
+CLUSTER  SPACE                 RELEASE  SYNC       HEALTH    WRITTEN  MESSAGE
+prod-eu  p148-podinfo-prod-eu  2        Synced     Healthy   yes      release 2 applied
+prod-us  p148-podinfo-prod-us  2        OutOfSync  Degraded  yes      Sveltos: Failed: health check 'deployments-podinfo' for feature Resources failed: resource Deployment podinfo/podinfo is not healthy "resource podinfo/podinfo is not healthy: podinfo: 0 of 2 available"
+
+##### done  [07:14:07]
+$ONBOARD_DIR/run148.sh: line 83:  7814 Terminated: 15          $BIN watch onboard/profiles.yaml --out onboard --kube-context kind-ob-mgmt --prefix p148 --kubeconfigs $D/hostkc --interval 20s > watch.out 2>&1
+
+##### after the run  [07:15:05]
+podinfo-prod-eu on prod-eu: Provisioned, applied 2026-12-09T07:11:45Z
+podinfo-prod-us on prod-us: Provisioned, applied 2026-12-09T07:15:04Z
+CLUSTER  SPACE                 RELEASE  SYNC    HEALTH   WRITTEN    MESSAGE
+prod-eu  p148-podinfo-prod-eu  2        Synced  Healthy  unchanged  release 2 applied
+prod-us  p148-podinfo-prod-us  2        Synced  Healthy  yes        release 2 applied
+SveltosCluster prod-us: Healthy, connectionFailures 0; SveltosCluster events: none
+The variant Spaces' annotations (cub space get <space> -o json, .Space.Annotations):
+p148-podinfo-prod-eu
+  sveltos.confighub.com/cluster-uid: db25a9ee-294f-4f33-906e-018bb08f5034
+p148-podinfo-prod-us
+  sveltos.confighub.com/cluster-uid: 082e4028-9123-4037-93da-3f697dfd80f7
+  sveltos.confighub.com/rebuilt: {"cluster":"prod-us","space":"p148-podinfo-prod-us","was":"904e97f0-75c2-4106-94ad-1ae9047091dc","now":"082e4028-9123-4037-93da-3f697dfd80f7","profiles":["podinfo-prod-us"],"mark":"rebuilt-082e4028-9123-4037-93da-3f697dfd80f7","foundAt":"2026-12-09T07:13:22Z"}

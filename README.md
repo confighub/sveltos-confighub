@@ -75,7 +75,7 @@ plugin installation stays CLI-only.
 | `cub sveltos compare` | Checks that what ConfigHub will deliver to a cluster is exactly what Helm installed there, and with `--fields` names each field someone set on the cluster since. `handover.sh` runs it for you. |
 | `cub sveltos status` | Tells ConfigHub what Sveltos delivered to each cluster: synced, healthy, and which release it runs. |
 | `cub sveltos facts` | Stores each cluster's facts on its Target: Kubernetes version, CRDs, storage and ingress classes. `apply.sh` runs it for you. |
-| `cub sveltos watch` | Proposes variants for each cluster that joins, and releases them once a person approves in ConfigHub. |
+| `cub sveltos watch` | Proposes variants for each cluster that joins, and releases them once a person approves in ConfigHub. Has Sveltos deliver again to a cluster rebuilt under the same name. |
 | `cub sveltos check` | Runs a policy check, such as Kyverno, on a change in one stage, and records the verdict in ConfigHub. Each stage's release can require a Pass. |
 | `cub sveltos impact` | Previews what a policy change, or a change's next promotion, would do to each cluster, before anything ships. |
 | `cub sveltos version` | Prints the version. The current release is **v0.16.1**; see [what's new](docs/whats-new.md). |

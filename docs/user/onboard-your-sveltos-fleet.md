@@ -995,6 +995,47 @@ Recorded on the Meridian kind fleet
 eu-central-prod3 and eu-central-prod4 in the component map above are the two
 clusters that joined this way.
 
+### A cluster rebuilt under the same name
+
+Sveltos delivers nothing to a cluster deleted, created again and registered
+again under the same name before Sveltos marks it down: its summaries still
+read `Provisioned`, for the cluster that was there before ([known
+behaviours](known-behaviours.md)). The watcher notices. At each look it reads
+each cluster's `kube-system` UID, which a cluster keeps all its life and a new
+one does not share, and keeps it on the cluster's variant Spaces as
+`sveltos.confighub.com/cluster-uid`. When the UID changes, it marks the
+cluster's delivery profiles with `profile.projectsveltos.io/redeploy:
+rebuilt-<new UID>`, and Sveltos delivers everything again:
+
+```
+2026-12-09T07:13:22Z prod-us was rebuilt (kube-system UID 082e4028-9123-4037-93da-3f697dfd80f7, was 904e97f0-75c2-4106-94ad-1ae9047091dc): marked podinfo-prod-us with profile.projectsveltos.io/redeploy=rebuilt-082e4028-9123-4037-93da-3f697dfd80f7, so Sveltos delivers p148-podinfo-prod-us again
+```
+
+- **Where it is recorded:** on the variant's Space as
+  `sveltos.confighub.com/rebuilt` (both UIDs, the profiles marked, when), and
+  in `onboard/watch.log`.
+- **How it reaches the clusters:** through the kubeconfig Sveltos uses, from
+  its Secret on the management cluster. If that names an address only the
+  management cluster reaches, as kind's do, pass `--kubeconfigs <dir>` with a
+  `<cluster>.kubeconfig` for each, as for `cub sveltos facts`. Each must reach
+  the cluster it is named for: one that reached another cluster would read as
+  a rebuild. A cluster it cannot reach, or one in pull mode without such a
+  file, is named once, and read again at each look. Up to eight clusters are
+  read at once, each given ten seconds.
+- **What it does not catch:** a cluster it never read before the rebuild. The
+  first look records each cluster's UID and marks nothing; after that the UID
+  is kept in ConfigHub, so a rebuild while the watcher is stopped is found
+  when it starts again.
+- **A mark that cannot be set** is tried again at the next look.
+
+Measured on 9 December 2026, on kind with Sveltos v1.18.0
+([the log](../../examples/onboard/rebuilt-cluster-2026-12-09.log)): prod-us
+was deleted, created again and registered again 49 seconds later, and Sveltos
+never marked it down. The watcher read the new cluster through `--kubeconfigs`
+two seconds before Sveltos had it, marked its delivery profile, and podinfo
+was back on it 10 seconds after it was registered again. The other cluster was
+left alone.
+
 ## What you will see
 
 Every command in this guide was rehearsed end to end on kind clusters running
