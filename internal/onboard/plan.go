@@ -1150,6 +1150,23 @@ func PlanFleet(docs []Doc, opts Options) (*Plan, error) {
 			plan.Problems = append(plan.Problems, fmt.Sprintf("%s is longer than 63 characters; pass a shorter --prefix", s))
 		}
 	}
+	// The management cluster's Secrets are named from profile and chart
+	// release joined by hyphens, so two of them can come out the same: profile
+	// a-b with chart c, and profile a with chart b-c. One would overwrite the
+	// other, and a cluster would get another chart's Secrets.
+	secretOwner := map[string]string{gatewaySecretName(plan.TargetsSpace): "the gateway's credential"}
+	for _, p := range plan.Profiles {
+		for _, m := range p.Members {
+			for _, s := range m.ChartSecrets {
+				owner := fmt.Sprintf("what %s's chart %s renders", m.Name, s.Unit)
+				if was, clash := secretOwner[s.Name]; clash && was != owner {
+					plan.Problems = append(plan.Problems, fmt.Sprintf("Secret %s/%s would hold both %s and %s; rename one of the profiles", secretNamespace, s.Name, was, owner))
+					continue
+				}
+				secretOwner[s.Name] = owner
+			}
+		}
+	}
 	for _, p := range plan.Profiles {
 		if p.Live {
 			plan.Live = true

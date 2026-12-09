@@ -209,7 +209,9 @@ of type `addons.projectsveltos.io/cluster-profile`, whose content Sveltos
 deploys. Each delivery profile names it in `policyRefs`, after the release,
 which holds their Namespace, so a cluster that joins or is rebuilt still gets
 them once `apply.sh`, yours or the one `cub sveltos watch` runs, has written
-it. The plan names each one with its keys, never its values:
+it. Two profiles whose names come out the same, such as profile `a-b` with
+chart `c` and profile `a` with chart `b-c`, are a problem in the plan. The
+plan names each one with its keys, never its values:
 
 ```text
     unit   oauth2-proxy  chart oauth2-proxy 7.12.0 from https://oauth2-proxy.github.io/manifests: 5 objects

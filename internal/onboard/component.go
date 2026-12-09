@@ -89,7 +89,9 @@ func renderComponent(name string, members []memberDoc, configMaps map[string]Doc
 	for _, u := range units {
 		if u.Chart != nil && u.Chart.IncludeHooks {
 			var notAtInstall []string
-			for _, h := range keptHooks(u.Objects) {
+			// The Secrets a chart renders are kept apart from its other
+			// objects, and are hooks all the same.
+			for _, h := range keptHooks(append(append([]Object{}, u.Objects...), u.Secrets...)) {
 				if !h.AtInstall() {
 					notAtInstall = append(notAtInstall, h.String())
 				}

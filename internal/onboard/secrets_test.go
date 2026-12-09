@@ -249,3 +249,44 @@ func TestChangedFieldsDropsAFieldAbsentBeforeAndAfter(t *testing.T) {
 		t.Errorf("set before, absent after: %q", got)
 	}
 }
+
+// Two management Secrets named the same would overwrite each other: profile
+// a-b with chart c and profile a with chart b-c both come out as
+// confighub-a-b-c.
+func TestChartSecretNamesDoNotCollide(t *testing.T) {
+	app := func(profile, release string) string {
+		return "apiVersion: config.projectsveltos.io/v1beta1\nkind: ClusterProfile\nmetadata: {name: " + profile + ", uid: \"" + profile + "\", generation: 2}\nspec:\n  clusterSelector: {matchLabels: {env: prod}}\n" +
+			"  helmCharts: [{repositoryURL: https://charts.example.com, chartName: example/app, chartVersion: 1.0.0, releaseName: " + release + ", releaseNamespace: " + release + ", values: \"mode: quiet\"}]\n---\n"
+	}
+	fleet := mgmt + cluster("a", "projectsveltos", "env", "prod") + app("a-b", "c") + app("a", "b-c")
+	plan := mustPlan(t, parse(t, fleet), Options{Render: withSecrets, ManagementRelease: true})
+	if !strings.Contains(strings.Join(plan.Problems, "\n"), "Secret projectsveltos/confighub-a-b-c would hold both what a-b's chart c renders and what a's chart b-c renders") &&
+		!strings.Contains(strings.Join(plan.Problems, "\n"), "Secret projectsveltos/confighub-a-b-c would hold both what a's chart b-c renders and what a-b's chart c renders") {
+		t.Errorf("the clash is a problem: %q", plan.Problems)
+	}
+	fine := mustPlan(t, parse(t, mgmt+cluster("a", "projectsveltos", "env", "prod")+app("a-b", "c")+app("a", "d")), Options{Render: withSecrets, ManagementRelease: true})
+	if len(fine.Problems) > 0 {
+		t.Errorf("no clash, no problem: %q", fine.Problems)
+	}
+}
+
+// --include-hooks keeps a chart's install hooks as plain objects, and a hook
+// for delete or test is a problem, as it would run at install too; a Secret
+// that is such a hook is one all the same, kept apart from the rest.
+func TestChartSecretHooksAreChecked(t *testing.T) {
+	render := func(c Chart) (Rendering, error) {
+		r, err := fake(c)
+		if err != nil {
+			return r, err
+		}
+		r.Stdout = append(r.Stdout, fmt.Sprintf("---\napiVersion: v1\nkind: Secret\nmetadata:\n  name: cleanup\n  namespace: %s\n  annotations:\n    helm.sh/hook: pre-delete\nstringData:\n  token: %s\n", c.Namespace, password)...)
+		return r, nil
+	}
+	fleet := mgmt + cluster("a", "projectsveltos", "env", "prod") +
+		"apiVersion: config.projectsveltos.io/v1beta1\nkind: ClusterProfile\nmetadata: {name: app, uid: \"1\", generation: 2}\nspec:\n  clusterSelector: {matchLabels: {env: prod}}\n" +
+		"  helmCharts: [{repositoryURL: https://charts.example.com, chartName: example/app, chartVersion: 1.0.0, releaseName: app, releaseNamespace: app, values: \"mode: quiet\"}]\n"
+	plan := mustPlan(t, parse(t, fleet), Options{Render: render, IncludeHooks: []string{"app"}})
+	if !strings.Contains(strings.Join(plan.Problems, "\n"), "Helm hooks that are not for install (Secret cleanup)") {
+		t.Errorf("a Secret hook for delete is a problem: %q", plan.Problems)
+	}
+}
