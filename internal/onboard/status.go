@@ -293,19 +293,23 @@ func liveStatus(profile string, summary map[string]any, releases []release, chec
 // for a profile with syncMode ContinuousWithDriftDetection: when, and which
 // objects, from each feature's driftHistory. Earlier releases report none.
 func lastDrift(features []any) string {
+	type seen struct {
+		at     time.Time
+		object string
+	}
 	var when time.Time
-	var objects []string
-	truncated := false
+	var all []seen
+	truncatedAt := map[time.Time]bool{}
+	at := func(v any, or time.Time) time.Time {
+		if t, err := time.Parse(time.RFC3339, str(v)); err == nil {
+			return t.UTC()
+		}
+		return or
+	}
 	for _, f := range features {
 		h := obj(obj(f)["driftHistory"])
-		t, err := time.Parse(time.RFC3339, str(h["lastDetectedTime"]))
-		if err != nil {
-			continue
-		}
-		if t.After(when) {
-			when = t
-		}
-		truncated = truncated || h["truncated"] == true
+		last := at(h["lastDetectedTime"], time.Time{})
+		latest := last
 		for _, r := range list(h["resources"]) {
 			r := obj(r)
 			name := str(r["name"])
@@ -315,22 +319,42 @@ func lastDrift(features []any) string {
 			if release := str(r["helmReleaseName"]); release != "" {
 				name += " (Helm release " + release + ")"
 			}
-			objects = append(objects, str(r["kind"])+" "+name)
+			t := at(r["detectedTime"], last)
+			if t.After(latest) {
+				latest = t
+			}
+			all = append(all, seen{t, strings.TrimSpace(str(r["kind"]) + " " + name)})
+		}
+		if h["truncated"] == true {
+			truncatedAt[latest] = true
+		}
+		if latest.After(when) {
+			when = latest
 		}
 	}
 	if when.IsZero() {
 		return ""
+	}
+	// The history holds earlier changes too: only those put back at the
+	// latest time are named, each once.
+	var objects []string
+	named := map[string]bool{}
+	for _, o := range all {
+		if o.at.Equal(when) && !named[o.object] {
+			named[o.object] = true
+			objects = append(objects, o.object)
+		}
 	}
 	const most = 5
 	shown := objects
 	if len(shown) > most {
 		shown = shown[:most]
 	}
-	text := fmt.Sprintf("Sveltos last put back a change made on the cluster at %s", when.UTC().Format(time.RFC3339))
+	text := fmt.Sprintf("Sveltos last put back a change made on the cluster at %s", when.Format(time.RFC3339))
 	if len(shown) > 0 {
 		text += ": " + strings.Join(shown, ", ")
 	}
-	if more := len(objects) - len(shown); more > 0 || truncated {
+	if len(objects) > len(shown) || truncatedAt[when] {
 		text += ", and more"
 	}
 	return text

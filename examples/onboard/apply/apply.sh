@@ -156,8 +156,8 @@ awaits() { [ -z "$waiting" ] || [ "$waitfor" != approval ] || echo "$1 waits for
 # With PROPOSE_ONLY, only those whose variant has a release; the others
 # follow on the run after their release is approved.
 deliver() {
-  local file=management/$1.yaml health s; shift
-  health=$(health_file "management/$1-health.yaml")
+  local p=$1 file=management/$1.yaml health s; shift
+  health=$(health_file "management/$p-health.yaml")
   if [ -z "${PROPOSE_ONLY:-}" ]; then
     k apply -f "$file"
   else
@@ -203,7 +203,7 @@ watch_health() {
 health_file() {
   local refs=${1%.yaml}-refs.yaml v
   v=$(k get deployment addon-controller -n projectsveltos -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null) || v=
-  v=${v##*:}
+  v=${v%@*}; v=${v##*:}
   if [ -f "$refs" ] && [ "$(printf '%s\n' v1.17.0 "$v" | sort -V | head -1)" = v1.17.0 ]; then echo "$refs"; else echo "$1"; fi
 }
 

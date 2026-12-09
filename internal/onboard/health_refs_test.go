@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func TestHealthCheckByClusterRefs(t *testing.T) {
 	}
 	script, handover := ApplyScript(plan), HandoverScript(plan)
 	for _, want := range []string{"health_file() {", `if [ -f "$refs" ] && [ "$(printf '%s\n' v1.17.0 "$v" | sort -V | head -1)" = v1.17.0 ]; then echo "$refs"; else echo "$1"; fi`,
-		`health=$(health_file "management/$1-health.yaml")`, `record_unit "$health" "$(health_file "management/$p-health.yaml")"`} {
+		`health=$(health_file "management/$p-health.yaml")`, `record_unit "$health" "$(health_file "management/$p-health.yaml")"`} {
 		if !strings.Contains(script, want) {
 			t.Errorf("apply.sh lacks %q", want)
 		}
@@ -45,5 +46,53 @@ func TestHealthCheckByClusterRefs(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "management/p-health-refs.yaml")); !os.IsNotExist(err) {
 		t.Errorf("a profile that selects its clusters keeps one check: %v", err)
+	}
+}
+
+// shellFunction returns the definition of function name in script.
+func shellFunction(t *testing.T, script, name string) string {
+	t.Helper()
+	i := strings.Index(script, "\n"+name+"() {")
+	if i < 0 {
+		t.Fatalf("no %s in the script", name)
+	}
+	j := strings.Index(script[i:], "\n}\n")
+	return script[i+1 : i+j+3]
+}
+
+// deliver applies the health check of the profile it was given, by
+// clusterRefs on Sveltos v1.17.0 and later, whatever the image's tag carries;
+// this runs apply.sh's own functions against a stand-in kubectl.
+func TestDeliverAppliesTheHealthCheckForItsSveltos(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("needs bash")
+	}
+	byRefs := mgmt + cluster("a", "projectsveltos", "env", "prod") + profile("p", "  clusterRefs: [{kind: SveltosCluster, namespace: projectsveltos, name: a}]")
+	plan := mustPlan(t, parse(t, byRefs), Options{})
+	dir := t.TempDir()
+	if _, err := WriteApply(plan, dir); err != nil {
+		t.Fatal(err)
+	}
+	script := ApplyScript(plan)
+	program := "set -euo pipefail\ncd " + dir + "\n" +
+		`k() { case "$*" in "get deployment addon-controller"*) echo "$IMAGE" ;; *) echo "k $*" ;; esac; }` + "\n" +
+		"released() { return 0; }\nredeploy() { :; }\n" +
+		shellFunction(t, script, "watch_health") + shellFunction(t, script, "health_file") + shellFunction(t, script, "deliver") +
+		"deliver p sveltos-p-a\n"
+	for _, c := range []struct{ image, want string }{
+		{"docker.io/projectsveltos/addon-controller:v1.18.0", "k apply -f management/p-health-refs.yaml"},
+		{"docker.io/projectsveltos/addon-controller:v1.17.0@sha256:0123", "k apply -f management/p-health-refs.yaml"},
+		{"docker.io/projectsveltos/addon-controller:v1.16.1", "k apply -f management/p-health.yaml"},
+		{"", "k apply -f management/p-health.yaml"},
+	} {
+		cmd := exec.Command("bash", "-c", program)
+		cmd.Env = append(os.Environ(), "IMAGE="+c.image)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v: %s", c.image, err, out)
+		}
+		if !strings.Contains(string(out), "k apply -f management/p.yaml\n") || !strings.HasSuffix(string(out), c.want+"\n") {
+			t.Errorf("Sveltos %q: want the delivery profiles, then %q:\n%s", c.image, c.want, out)
+		}
 	}
 }

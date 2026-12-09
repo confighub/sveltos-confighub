@@ -77,7 +77,7 @@ Measured on ConfigHub (v0.6.5 where a log records the version) and on kind with 
 
 **A ClusterHealthCheck chooses clusters by label only, before Sveltos v1.17.0.**
 - **What happens:** it has no `clusterRefs` before v1.17.0, while a delivery profile names its one cluster.
-- **What to do:** `cub sveltos` selects by the profile's own labels, with every class of a component. For a profile that uses `clusterRefs`, `apply` also writes the check naming the profile's clusters by `clusterRefs` (`management/<profile>-health-refs.yaml`), and the scripts use that one when the management cluster runs Sveltos v1.17.0 or later. On an earlier release the check selects every cluster Sveltos manages, and names its workloads, so other clusters pass.
+- **What to do:** `cub sveltos` selects by the profile's own labels, with every class of a component. For a profile that uses `clusterRefs`, `apply` also writes the check naming the profile's clusters by `clusterRefs` (`management/<profile>-health-refs.yaml`), and the scripts use that one when the management cluster runs Sveltos v1.17.0 or later. They read the version from the addon controller's image tag; a tag that is not a version, such as `latest`, gets the selector form. On an earlier release the check selects every cluster Sveltos manages, and names its workloads, so other clusters pass.
 
 **A custom resource listed before its CRD stops a fresh cluster.**
 - **What happens:** without `continueOnError`, Sveltos stops at the first object that fails, on every retry. NVIDIA's GPU operator chart does this.
