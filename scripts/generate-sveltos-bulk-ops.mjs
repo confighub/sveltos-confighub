@@ -637,7 +637,7 @@ function selfTestReceiptFill() {
         variants: Object.values(planned.variantByCluster).map((row) => ({
           cluster: row.cluster,
           space: row.space,
-          target: { name: row.cluster, provider: "OCI" },
+          target: { name: row.cluster },
         })),
         revisions: {
           clusters: planned.revisions,

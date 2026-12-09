@@ -18,7 +18,12 @@ import {
   canonicalValue,
   governedRecords,
   isScalarMap,
+  legacyTargetProvider,
+  legacyTargetWorker,
   normalizeDigest,
+  recordsTargetHost,
+  recordsTargetProvider,
+  retiredTargetForms,
   sameSet,
   spaceName,
   waveUnlockEvidence,
@@ -104,13 +109,11 @@ const untouchedAttempts = 5;
 const publishGateAttempts = 30;
 const publishGatePollMs = 2_000;
 const registrationNamespace = "projectsveltos";
-// A Target needs a BridgeWorker with announced support for its ConfigType,
-// workers are space-scoped and live, and this design runs no worker per
-// Space, so every cluster's named Target is hosted in the catalog's
-// infrastructure Space against its long-registered OCI-capable worker.
+// Every cluster's named Target is hosted in the catalog's infrastructure
+// Space. A Target names a destination and grants access to it; it names no
+// worker, so the host is the Space alone.
 const targetHost = {
   space: "bitnami-redis-27-0-0-default-pilot-live-20260705",
-  worker: "server-worker",
 };
 const admissionControllerDeployment = "kyverno-admission-controller";
 const managementClusterRecord = "management";
@@ -1107,8 +1110,9 @@ function run() {
   assertApprovalGateObservable(policyContext, runId, topology);
   // Creating the management cluster's Target up front is the target-host
   // preflight: it is idempotent, the record establishment needs it anyway,
-  // and a host worker that cannot mint OCI targets refuses here in seconds
-  // rather than after the fleet build.
+  // and a host Space that refuses the Target, for a missing permission or a
+  // full Target quota, does so here in seconds rather than after the fleet
+  // build.
   establishClusterTarget(policyContext, "hx-sveltos-fleet-mgmt");
   cleanup.results.probeSpace = "pass";
   phase("gate preflight passed; the approval gate is observable");
@@ -1786,7 +1790,7 @@ function buildReceipt({
         resourceClass: "system-configuration",
         filter: topology,
         approvalGate,
-        targetHost: { space: targetHost.space, worker: targetHost.worker },
+        targetHost: { space: targetHost.space },
       },
       prerequisite: sveltosInstall,
       base: baseRecord,
@@ -2038,6 +2042,9 @@ function verifyVariants(receipt, plan) {
   // named for its cluster and releases to it, so what runs where is a
   // model-level answer. A receipt recorded before this model was recognized
   // before anything else was checked, so every receipt here carries targets.
+  // The committed receipt was recorded before cub v0.7.0 and also names the
+  // worker and the OCI provider its Targets were minted with; a receipt
+  // written today names neither, and either is accepted.
   check(
     receipt.spec?.policy?.target === undefined,
     "the shared catalog target is retired; a per-cluster Target receipt must not carry one",
@@ -2047,15 +2054,14 @@ function verifyVariants(receipt, plan) {
       variant.target?.name === variant.cluster
         && variant.target.ref === `${targetHost.space}/${variant.cluster}`
         && variant.target.host === targetHost.space
-        && variant.target.provider === "OCI"
+        && recordsTargetProvider(variant.target)
         && String(variant.target.id ?? "").length > 0,
       `the ${variant.cluster} variant must release to its own cluster's Target on the declared host`,
     );
   }
   check(
-    receipt.spec?.policy?.targetHost?.space === targetHost.space
-      && receipt.spec.policy.targetHost.worker === targetHost.worker,
-    "the receipt must record the Space and worker hosting the cluster Targets",
+    recordsTargetHost(receipt.spec?.policy?.targetHost, targetHost),
+    "the receipt must record the Space hosting the cluster Targets, and no worker but the one the committed receipts name",
   );
   check(
     new Set(variants.map((row) => row.target.id)).size === variants.length,
@@ -2567,6 +2573,13 @@ function selfTest() {
       !strayFlagAnswer.ok && /unknown flag: --allow-exists/.test(strayFlagAnswer.error),
       "the fake hub must refuse a flag the live CLI refuses",
     );
+    for (const [args, pattern, label] of retiredTargetForms(targetHost, policyUnit)) {
+      const answer = hub.handle(args);
+      check(
+        !answer.ok && pattern.test(answer.error),
+        `the fake hub must refuse ${label} the way cub v0.7.0 and later do, got ${answer.error || "success"}`,
+      );
+    }
     const cluster = createFakeManagementCluster(hub);
     commandRunner = (file, args, options = {}) => {
       if (file === "cub") return hub.handle(args, options);
@@ -2907,6 +2920,21 @@ function selfTest() {
       cleanup: removedCleanup(),
     });
     check(verifyReceipt(receipt) === true, "the self-test receipt was not recognized as a per-cluster record");
+    // A receipt written today names no worker and no Target provider. The
+    // committed one, recorded before cub v0.7.0, names both, and still
+    // verifies.
+    check(
+      receipt.spec.policy.targetHost.worker === undefined
+        && receipt.spec.variants.every((row) => row.target.provider === undefined),
+      "a receipt written today must record no worker and no Target provider",
+    );
+    const recordedAgainstWorker = structuredClone(receipt);
+    recordedAgainstWorker.spec.policy.targetHost.worker = legacyTargetWorker;
+    for (const row of recordedAgainstWorker.spec.variants) row.target.provider = legacyTargetProvider;
+    check(
+      verifyReceipt(recordedAgainstWorker) === true,
+      "a receipt recorded against a worker before cub v0.7.0 must still verify",
+    );
 
     const summary = renderSummary(receipt);
     check(
@@ -2967,6 +2995,8 @@ function selfTest() {
       ["target dropped", (c) => { delete c.spec.variants[0].target; }, /must release to its own cluster's Target/],
       ["target renamed", (c) => { c.spec.variants[0].target.name = "somewhere-else"; }, /must release to its own cluster's Target/],
       ["target provider", (c) => { c.spec.variants[0].target.provider = "Kubernetes"; }, /must release to its own cluster's Target/],
+      ["target host worker", (c) => { c.spec.policy.targetHost.worker = "another-worker"; }, /must record the Space hosting the cluster Targets/],
+      ["target host Space", (c) => { c.spec.policy.targetHost.space = "somewhere-else"; }, /must record the Space hosting the cluster Targets/],
       ["targets shared", (c) => { c.spec.variants[1].target = { ...c.spec.variants[0].target }; c.spec.variants[1].target.name = c.spec.variants[1].cluster; c.spec.variants[1].target.ref = `${targetHost.space}/${c.spec.variants[1].cluster}`; }, /two variants share a Target/],
       ["shared catalog target reintroduced", (c) => { c.spec.policy.target = { ref: "catalog/oci-target" }; }, /shared catalog target is retired/],
       ["upstream link dropped", (c) => { c.spec.variants[0].upstream = null; }, /is not linked to the base record/],
@@ -3258,13 +3288,9 @@ function createFakeConfigHub() {
   const units = new Map();
   const releases = new Map();
   const pending = new Set();
-  // The catalog's infrastructure Space and its long-registered OCI-capable
-  // worker exist before any run, so the fake seeds them the way the live
-  // organization carries them.
-  const workers = new Map([[
-    targetKey(targetHost.space, targetHost.worker),
-    { supports: new Set(["OCI/Any"]) },
-  ]]);
+  // The catalog's infrastructure Space exists before any run, so the fake
+  // seeds it the way the live organization carries it. It hosts the cluster
+  // Targets; no worker stands behind them.
   spaces.set(targetHost.space, {
     Slug: targetHost.space,
     SpaceID: `self-test-space-${targetHost.space}`,
@@ -3365,16 +3391,15 @@ function createFakeConfigHub() {
       if (!row) return refuse(`space ${rest[0]} not found`);
       return ok(JSON.stringify({ Space: structuredClone(row) }));
     }
+    // Since cub v0.7.0 a Target is created from its slug alone: it names a
+    // destination and who may pull from it, and no worker, provider or
+    // toolchain. A worker named positionally is one argument too many, and
+    // --provider and --toolchain were already refused above as unknown flags.
     if (entity === "target" && verb === "create") {
-      const [slug, , workerSlug] = rest;
+      if (rest.length > 1) return refuse(`accepts at most 1 arg(s), received ${rest.length}`);
+      const [slug] = rest;
+      if (!slug) return refuse("the self-test fake hub creates a Target from a slug, not by cloning");
       if (!spaces.has(flags.space)) return refuse(`space ${flags.space} not found`);
-      if (!workerSlug) return refuse("BridgeWorkerID is required");
-      const worker = workers.get(targetKey(flags.space, workerSlug));
-      if (!worker) return refuse(`worker ${workerSlug} not found in ${flags.space}`);
-      const configType = `${flags.provider ?? "Kubernetes"}/${flags.toolchain ?? "Any"}`;
-      if (!worker.supports.has(configType)) {
-        return refuse(`BridgeWorker does not support ConfigType with ProviderType '${flags.provider}', ToolchainType '${flags.toolchain}'`);
-      }
       if (targets.has(targetKey(flags.space, slug))) {
         return flags["allow-exists"]
           ? ok("")
@@ -3383,10 +3408,8 @@ function createFakeConfigHub() {
       targets.set(targetKey(flags.space, slug), {
         Slug: slug,
         SpaceSlug: flags.space,
-        WorkerSlug: workerSlug,
         TargetID: `self-test-target-${flags.space}-${slug}`,
-        ProviderType: flags.provider ?? "Kubernetes",
-        ToolchainType: flags.toolchain ?? "Any",
+        Labels: labelsFrom(flags.label),
       });
       return ok("");
     }
@@ -3437,7 +3460,6 @@ function createFakeConfigHub() {
           ApplyGates: { "awaiting/triggers": true },
           ApprovedBy: [],
           Labels: { ...(row.Labels ?? {}) },
-          TargetID: null,
           UpstreamUnitID: state.refuseUpstreamLink ? "" : row.UnitID,
           UpstreamUnitKey: key,
           UpstreamRevisionNum: row.HeadRevisionNum,
@@ -3449,14 +3471,10 @@ function createFakeConfigHub() {
       }
       return ok("");
     }
+    // cub v0.7.0 removed unit set-target: a unit has no Target of its own
+    // and ships with its Space, to the Space's release target.
     if (entity === "unit" && verb === "set-target") {
-      const key = unitKey(flags.space, rest[0]);
-      const unit = units.get(key);
-      if (!unit) return refuse(`unit ${key} not found`);
-      const target = resolveTargetRef(rest[1], flags.space);
-      if (!target) return refuse(`target ${rest[1]} not found`);
-      unit.TargetID = target.TargetID;
-      return ok("");
+      return refuse('unknown command "set-target" for "cub unit"');
     }
     if (entity === "unit" && verb === "create") {
       const [slug, path] = rest;
@@ -3478,7 +3496,6 @@ function createFakeConfigHub() {
         ApplyGates: { "awaiting/triggers": true },
         ApprovedBy: [],
         Labels: labelsFrom(flags.label),
-        TargetID: flags.target ? resolveTargetRef(flags.target, flags.space)?.TargetID ?? null : null,
         UpstreamUnitID: upstreamKey && !state.refuseUpstreamLink
           ? units.get(upstreamKey).UnitID
           : "",
@@ -3618,10 +3635,16 @@ function createFakeConfigHub() {
       }
       return ok("");
     }
+    // A release bundles the Space's units and goes to the Space's release
+    // target; a unit has no Target of its own. A Space with no release
+    // target, the base among them, has nowhere to publish.
     if (entity === "release" && verb === "publish") {
       const spaceSlug = rest[0];
+      if (!spaces.get(spaceSlug)?.ReleaseTargetID) {
+        return refuse(`${spaceSlug} has no release target to publish to`);
+      }
       const rows = [...units.values()]
-        .filter((unit) => unit.SpaceSlug === spaceSlug && unit.TargetID)
+        .filter((unit) => unit.SpaceSlug === spaceSlug)
         .sort((left, right) => left.Slug.localeCompare(right.Slug));
       if (rows.length === 0) return refuse(`${spaceSlug} has no unit to publish`);
       const digestInput = rows

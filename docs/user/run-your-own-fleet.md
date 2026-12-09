@@ -228,11 +228,11 @@ when in doubt, read `governedRecords` in `scripts/lib/per-cluster-fleet.mjs`
    `cub target update <cluster> --space <infra-space> --permission View:serviceaccount:<account> --permission ViewChildren:serviceaccount:<account>`,
    where `<account>` is a service account with no role in the organization
    (`cub serviceaccount create <account>`).
-   That is the form since `cub` v0.7.0. The recorded chapters were made
-   before it, when a Target was created against a worker
-   (`cub target create <cluster> '{}' <worker> --provider OCI --toolchain Any`),
-   and their live runners still use that form, which needs a ConfigHub older
-   than v0.10.0: it removed workers. Then set it as the variant Space's release target and the record's
+   That is the form since `cub` v0.7.0, and the recorded chapters' live
+   runners use it. They grant nothing, because they give Sveltos the
+   operator's own `cub auth get-token` login token, which expires within a
+   day; for a fleet that runs longer, grant a service account as above. Their
+   committed receipts were recorded before it, against a worker. Then set the Target as the variant Space's release
    target (the reference crosses Spaces, which is the long-standing
    pattern). `--allow-exists` keeps each cluster's Target stable across
    runs: one cluster, one destination identity. One Target per cluster,
