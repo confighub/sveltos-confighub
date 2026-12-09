@@ -5845,8 +5845,8 @@ function selfTest() {
   }
 }
 
-// The live probe of 2026-09-26 against cub v0.6.2, replayed step for step
-// against the fake: a change order needs its base Space attached to a
+// The live probe of 2026-09-26 against cub v0.6.2, replayed against the
+// fake: a change order needs its base Space attached to a
 // component entity, a label is not enough; --stage labels a variant's Space
 // and the variant inherits the component; a change order created after an
 // edit captures it; a promotion into a stage moves exactly the change; the
@@ -5855,10 +5855,12 @@ function selfTest() {
 // to the change order satisfies it; and a Space attached to the component
 // with no Stage label sits in the change order's scope while no stage
 // selects it. The fake is only worth what it answers, so it answers this
-// before the walk depends on it. The dev Target is created and bound in the
-// form cub takes since v0.7.0: the probe pointed the dev unit at a Target
-// minted against a worker, and the dev Space's release target is what binds
-// it now.
+// before the walk depends on it. One step is modelled rather than replayed:
+// the probe pointed the dev unit at a Target minted against a worker, and
+// here the dev Target is created and bound through its Space's release
+// target, the form cub takes since v0.7.0, which the probe never ran. Nor
+// does the fake publish the empty release 1 that ConfigHub v0.11.33
+// publishes when a Space is given a release target.
 function replayChangeWorkflowProbe(hub, workRoot) {
   const answer = (args) => hub.handle(args);
   const must = (args, label) => {
@@ -5985,7 +5987,7 @@ function replayChangeWorkflowProbe(hub, workRoot) {
   for (const [args, pattern, label] of [
     [["changeorder", "create", "--space", base, "wide", "--change-workflow", `${base}/line`, "--in-scope-space", `${probe}-dev`], /unknown flag: --in-scope-space/, "an unused changeorder flag"],
     [["variant", "promote", "--change-order", `${base}/bump`, "--target-stage", "prod", "--force"], /unknown flag: --force/, "a gate override"],
-    [["changeorder", "abort", `${base}/bump`], /unknown command "changeorder abort"/, "a verb outside the table"],
+    [["changeorder", "abort", `${base}/bump`], /unknown command "abort" for "cub changeorder"/, "a verb outside the table"],
     [["variant", "approve", "--change-order", `${base}/bump`, "--stage", "dev", "--no-wait"], /unknown flag: --no-wait/, "the approve flag removed with the old mechanism"],
     [["changeworkflow", "create", "--space", base, "other", "--stage", "dev", "--allow-exists"], /unknown flag: --allow-exists/, "a stray --allow-exists"],
   ]) {
@@ -6583,7 +6585,7 @@ function createFakeConfigHub() {
     // refused before its flags are read, and a flag outside a verb's row is
     // refused in the CLI's own words.
     if (!knownCubCommand(positionals)) {
-      return refuse(`unknown command "${positionals.slice(0, 2).join(" ")}" for "cub"`);
+      return refuse(`unknown command "${positionals[1]}" for "cub ${positionals[0]}"`);
     }
     const strayFlag = unknownCubFlag(positionals, flags);
     if (strayFlag) return refuse(strayFlag);

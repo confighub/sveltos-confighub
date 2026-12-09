@@ -247,7 +247,7 @@ export function retiredTargetForms(targetHost, unit) {
     ],
     [
       ["unit", "set-target", unit, ref, "--space", targetHost.space, "--quiet"],
-      /unknown command/,
+      /unknown command "set-target" for "cub unit"/,
       "unit set-target",
     ],
   ];
