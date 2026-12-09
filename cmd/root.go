@@ -396,7 +396,19 @@ apply.sh again, which publishes the release and applies the cluster's delivery
 profile, and Sveltos delivers. A cluster no profile selects gets nothing, and is
 named. Each variant it proposes records why, in its Space's
 sveltos.confighub.com/joined annotation and in the release order's description;
---out/watch.log keeps what each run of apply.sh printed.`,
+--out/watch.log keeps what each run of apply.sh printed.
+
+It also notices a cluster rebuilt under the same name. Sveltos delivers nothing
+to one registered again before Sveltos marked it down, so at each look the
+watcher reads each cluster's kube-system UID, through the kubeconfig Sveltos
+reaches it with or a <cluster>.kubeconfig in --kubeconfigs, and keeps it on the
+cluster's variant Spaces (sveltos.confighub.com/cluster-uid). When it changes,
+the watcher sets profile.projectsveltos.io/redeploy on the cluster's delivery
+profiles, and Sveltos delivers everything again; the variant's Space records
+it in sveltos.confighub.com/rebuilt. A cluster it cannot reach is named once.
+A cluster is first read at the watcher's first look, so a rebuild before then
+is not found. Each file in --kubeconfigs must reach the cluster it is named
+for: one that reached another cluster would read as a rebuild.`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			if wo.Out == "" {
@@ -439,6 +451,8 @@ sveltos.confighub.com/joined annotation and in the release order's description;
 				}
 				if r.Ran {
 					told = ""
+				}
+				if r.Ran || len(r.Rebuilt) > 0 {
 					if lerr := appendLog(filepath.Join(wo.Out, "watch.log"), stamp, r); lerr != nil {
 						fmt.Fprintln(errs, "Error:", lerr)
 					}
@@ -457,6 +471,7 @@ sveltos.confighub.com/joined annotation and in the release order's description;
 	watchCmd.Flags().StringVar(&wo.Context, "kube-context", "", "kubectl context of the management cluster (cub keeps --context for its own context)")
 	watchCmd.Flags().DurationVar(&every, "interval", time.Minute, "how often to look")
 	watchCmd.Flags().BoolVar(&once, "once", false, "look once, and stop")
+	watchCmd.Flags().StringVar(&wo.KubeconfigDir, "kubeconfigs", "", "a directory of <cluster>.kubeconfig files for clusters only the management cluster reaches")
 
 	var co onboard.CheckOptions
 	var worker string
@@ -770,7 +785,20 @@ func printWatch(w io.Writer, stamp string, r onboard.WatchReport) {
 		}
 	}
 	for _, e := range r.Recorded {
-		fmt.Fprintf(w, "%s could not record why: %s\n", stamp, e)
+		fmt.Fprintf(w, "%s could not record in ConfigHub: %s\n", stamp, e)
+	}
+	for _, b := range r.Rebuilt {
+		switch {
+		case b.Error != "":
+			fmt.Fprintf(w, "%s %s was rebuilt (kube-system UID %s, was %s), but %s could not be marked to deliver again, so the next look tries again: %s\n", stamp, b.Cluster, b.Now, b.Was, b.Space, b.Error)
+		case len(b.Profiles) == 0:
+			fmt.Fprintf(w, "%s %s was rebuilt (kube-system UID %s, was %s); %s has no delivery profile yet, so nothing needs to be delivered again\n", stamp, b.Cluster, b.Now, b.Was, b.Space)
+		default:
+			fmt.Fprintf(w, "%s %s was rebuilt (kube-system UID %s, was %s): marked %s with %s=%s, so Sveltos delivers %s again\n", stamp, b.Cluster, b.Now, b.Was, strings.Join(b.Profiles, ", "), onboard.RedeployAnnotation, b.Mark, b.Space)
+		}
+	}
+	for _, u := range r.Unreached {
+		fmt.Fprintf(w, "%s cannot tell whether %s was rebuilt: %s\n", stamp, u.Cluster, u.Why)
 	}
 }
 
@@ -781,6 +809,13 @@ func appendLog(path, stamp string, r onboard.WatchReport) error {
 		return err
 	}
 	defer f.Close()
+	for _, b := range r.Rebuilt {
+		doc, _ := json.Marshal(b)
+		fmt.Fprintf(f, "== %s rebuilt: %s\n", stamp, doc)
+	}
+	if !r.Ran {
+		return nil
+	}
 	fmt.Fprintf(f, "== %s PROPOSE_ONLY=1 bash apply.sh\n", stamp)
 	for _, j := range r.Joins {
 		doc, _ := json.Marshal(j)

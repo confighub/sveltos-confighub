@@ -1,13 +1,16 @@
 package onboard
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -30,10 +33,26 @@ type fleetBench struct {
 	scripts   int
 	annotated map[string]string
 	afterRun  func()
+	// The clusters themselves: each one's kube-system UID ("uid-<name>"
+	// unless set), those that cannot be reached, those in pull mode.
+	uids        map[string]string
+	unreachable map[string]bool
+	pull        map[string]bool
+	// annotations are each Space's, as the watcher wrote them; profiles are
+	// each variant Space's delivery profiles on the management cluster.
+	annotations   map[string]map[string]string
+	profiles      map[string][]string
+	annotateFails bool
+	patchFails    bool
+	calls         []string
+	// kubeconfigs are the files the clusters were read through.
+	kubeconfigs []string
+	mu          sync.Mutex
 }
 
 func newBench(t *testing.T, clusters string) *fleetBench {
 	b := &fleetBench{t: t, clusters: clusters, orders: map[string]string{}, approvals: map[string]int{}, annotated: map[string]string{},
+		uids: map[string]string{}, unreachable: map[string]bool{}, pull: map[string]bool{}, annotations: map[string]map[string]string{}, profiles: map[string][]string{},
 		spaces: map[string]bool{"sveltos-targets": true, "sveltos-kyverno-base": true, "sveltos-management": true,
 			"sveltos-kyverno-staging-eu": true, "sveltos-kyverno-prod-eu": true},
 		released: map[string]bool{"sveltos-kyverno-staging-eu": true, "sveltos-kyverno-prod-eu": true}}
@@ -42,7 +61,41 @@ func newBench(t *testing.T, clusters string) *fleetBench {
 
 func (b *fleetBench) run(name string, args ...string) ([]byte, error) {
 	all := name + " " + strings.Join(args, " ")
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.calls = append(b.calls, all)
 	switch {
+	case strings.HasPrefix(all, "kubectl --context mgmt get sveltoscluster -n "):
+		return []byte(fmt.Sprintf(`{"spec": {"pullMode": %v}}`, b.pull[args[6]])), nil
+	case strings.HasPrefix(all, "kubectl --context mgmt get secret -n projectsveltos "):
+		c := strings.TrimSuffix(args[6], "-sveltos-kubeconfig")
+		return json.Marshal(map[string]any{"data": map[string]string{"kubeconfig": base64.StdEncoding.EncodeToString([]byte("cluster: " + c))}})
+	case strings.HasPrefix(all, "kubectl get namespace kube-system --kubeconfig "):
+		b.kubeconfigs = append(b.kubeconfigs, args[4])
+		kubeconfig, err := os.ReadFile(args[4])
+		if err != nil {
+			b.t.Errorf("the kubeconfig is there while it is used: %v", err)
+			return nil, err
+		}
+		c := strings.TrimPrefix(string(kubeconfig), "cluster: ")
+		if b.unreachable[c] {
+			return nil, errors.New("kubectl get namespace kube-system: dial tcp: connection refused")
+		}
+		if uid, ok := b.uids[c]; ok {
+			return []byte(uid), nil
+		}
+		return []byte("uid-" + c), nil
+	case strings.HasPrefix(all, "kubectl --context mgmt get clusterprofiles -l "+VariantLabel+"="):
+		var out strings.Builder
+		for _, n := range b.profiles[strings.TrimPrefix(args[5], VariantLabel+"=")] {
+			out.WriteString("clusterprofile.config.projectsveltos.io/" + n + "\n")
+		}
+		return []byte(out.String()), nil
+	case strings.HasPrefix(all, "kubectl --context mgmt annotate clusterprofile "):
+		if b.annotateFails {
+			return nil, errors.New("kubectl annotate clusterprofile: forbidden")
+		}
+		return nil, nil
 	case all == "kubectl --context mgmt get sveltosclusters -A -o yaml":
 		return []byte(b.clusters), nil
 	case all == "kubectl --context mgmt get clusterprofiles -o json":
@@ -65,7 +118,11 @@ func (b *fleetBench) hub() *fakeHub {
 			}
 			var spaces []HubSpace
 			for s := range b.spaces {
-				spaces = append(spaces, HubSpace{Slug: s})
+				annotations := map[string]string{}
+				for k, v := range b.annotations[s] {
+					annotations[k] = v
+				}
+				spaces = append(spaces, HubSpace{Slug: s, Annotations: annotations})
 			}
 			return spaces, nil
 		},
@@ -90,9 +147,20 @@ func (b *fleetBench) hub() *fakeHub {
 			return b.approvals[changeOrderID], nil
 		},
 		patch: func(space string, patch []byte) error {
+			if b.patchFails {
+				return errors.New("HTTP 503")
+			}
 			var p struct{ Annotations map[string]string }
 			_ = json.Unmarshal(patch, &p)
-			b.annotated[space] = p.Annotations[JoinAnnotation]
+			if note, ok := p.Annotations[JoinAnnotation]; ok {
+				b.annotated[space] = note
+			}
+			if b.annotations[space] == nil {
+				b.annotations[space] = map[string]string{}
+			}
+			for k, v := range p.Annotations {
+				b.annotations[space][k] = v
+			}
 			return nil
 		},
 	}
@@ -566,6 +634,137 @@ func TestTokenExpressionsReadBothShapes(t *testing.T) {
 		out, err := cmd.Output()
 		if got := strings.TrimSuffix(string(out), "\n"); err != nil || got != want {
 			t.Errorf("issued %s reads as %q, want %q", issued, got, want)
+		}
+	}
+}
+
+// A cluster rebuilt under the same name has a new kube-system UID. The watcher
+// records each cluster's UID on its variant Spaces, and when it changes marks
+// the variant's delivery profiles so Sveltos delivers again; nothing else.
+func TestWatchMarksARebuiltCluster(t *testing.T) {
+	b := newBench(t, fleetClusters(""))
+	b.profiles["sveltos-kyverno-prod-eu"] = []string{"kyverno-prod-eu"}
+	w := b.watcher(t.TempDir())
+	marks := func() []string {
+		var out []string
+		for _, c := range b.calls {
+			if strings.Contains(c, " annotate clusterprofile ") {
+				out = append(out, c)
+			}
+		}
+		b.calls = nil
+		return out
+	}
+
+	r, err := w.Once()
+	if err != nil || len(r.Rebuilt) != 0 || len(marks()) != 0 {
+		t.Fatalf("the first look marks nothing: %+v %v", r, err)
+	}
+	if b.annotations["sveltos-kyverno-prod-eu"][ClusterUIDAnnotation] != "uid-prod-eu" || b.annotations["sveltos-kyverno-staging-eu"][ClusterUIDAnnotation] != "uid-staging-eu" {
+		t.Fatalf("each variant Space records its cluster's kube-system UID: %v", b.annotations)
+	}
+	if r, _ = w.Once(); len(r.Rebuilt) != 0 || len(marks()) != 0 {
+		t.Errorf("the same clusters a minute later: nothing marked: %+v", r)
+	}
+
+	b.uids["prod-eu"] = "uid-prod-eu-2"
+	r, err = w.Once()
+	if err != nil || len(r.Rebuilt) != 1 || r.Ran {
+		t.Fatalf("prod-eu was rebuilt: it is found, and apply.sh is not run for it: %+v %v", r, err)
+	}
+	got := r.Rebuilt[0]
+	if got.Cluster != "prod-eu" || got.Space != "sveltos-kyverno-prod-eu" || got.Was != "uid-prod-eu" || got.Now != "uid-prod-eu-2" ||
+		strings.Join(got.Profiles, ",") != "kyverno-prod-eu" || got.Mark != "rebuilt-uid-prod-eu-2" || got.Error != "" {
+		t.Errorf("the rebuild names its cluster, variant, both UIDs and the profiles marked: %+v", got)
+	}
+	if m := marks(); len(m) != 1 || m[0] != "kubectl --context mgmt annotate clusterprofile kyverno-prod-eu "+RedeployAnnotation+"=rebuilt-uid-prod-eu-2 --overwrite" {
+		t.Errorf("only prod-eu's delivery profile is marked, with a mark it has not had: %v", m)
+	}
+	if a := b.annotations["sveltos-kyverno-prod-eu"]; a[ClusterUIDAnnotation] != "uid-prod-eu-2" || !strings.Contains(a[RebuiltAnnotation], `"was":"uid-prod-eu"`) {
+		t.Errorf("the variant's Space records the new UID, and the rebuild: %v", a)
+	}
+	if r, _ = w.Once(); len(r.Rebuilt) != 0 || len(marks()) != 0 {
+		t.Errorf("a rebuild is marked once: %+v", r)
+	}
+
+	// A mark that cannot be set leaves the UID as it was, so the next look
+	// marks again.
+	b.uids["prod-eu"] = "uid-prod-eu-3"
+	b.annotateFails = true
+	if r, _ = w.Once(); len(r.Rebuilt) != 1 || r.Rebuilt[0].Error == "" || b.annotations["sveltos-kyverno-prod-eu"][ClusterUIDAnnotation] != "uid-prod-eu-2" {
+		t.Errorf("a failed mark is reported, and the UID kept: %+v %v", r, b.annotations["sveltos-kyverno-prod-eu"])
+	}
+	if r, _ = w.Once(); len(r.Rebuilt) != 0 {
+		t.Errorf("the same failure is said once: %+v", r)
+	}
+	b.annotateFails = false
+	marks()
+	if r, _ = w.Once(); len(r.Rebuilt) != 1 || r.Rebuilt[0].Error != "" || len(marks()) != 1 || b.annotations["sveltos-kyverno-prod-eu"][ClusterUIDAnnotation] != "uid-prod-eu-3" {
+		t.Errorf("the next look marks it: %+v", r)
+	}
+
+	// Marked, but not recorded in ConfigHub: the next look marks again, with
+	// the same mark, which Sveltos takes as no change.
+	b.uids["prod-eu"] = "uid-prod-eu-5"
+	b.patchFails = true
+	if r, _ = w.Once(); len(r.Rebuilt) != 1 || len(r.Recorded) != 1 || !strings.Contains(r.Recorded[0], "HTTP 503") || b.annotations["sveltos-kyverno-prod-eu"][ClusterUIDAnnotation] != "uid-prod-eu-3" {
+		t.Errorf("a record that fails is reported: %+v", r)
+	}
+	b.patchFails = false
+	marks()
+	if r, _ = w.Once(); len(r.Rebuilt) != 1 || len(marks()) != 1 || b.annotations["sveltos-kyverno-prod-eu"][ClusterUIDAnnotation] != "uid-prod-eu-5" {
+		t.Errorf("and recorded at the next look: %+v", r)
+	}
+
+	// A variant with no delivery profile yet has nothing to deliver again.
+	b.uids["staging-eu"] = "uid-staging-eu-2"
+	if r, _ = w.Once(); len(r.Rebuilt) != 1 || len(r.Rebuilt[0].Profiles) != 0 || len(marks()) != 0 || b.annotations["sveltos-kyverno-staging-eu"][ClusterUIDAnnotation] != "uid-staging-eu-2" {
+		t.Errorf("staging-eu, with no delivery profile, is recorded and nothing marked: %+v", r)
+	}
+
+	// A cluster that cannot be reached is named once, until it can be.
+	b.unreachable["staging-eu"] = true
+	if r, _ = w.Once(); len(r.Unreached) != 1 || r.Unreached[0].Cluster != "staging-eu" || !strings.Contains(r.Unreached[0].Why, "connection refused") || len(r.Rebuilt) != 0 {
+		t.Errorf("staging-eu cannot be reached: it is named: %+v", r)
+	}
+	if r, _ = w.Once(); len(r.Unreached) != 0 {
+		t.Errorf("and named once: %+v", r)
+	}
+	b.unreachable["staging-eu"] = false
+	if r, _ = w.Once(); len(r.Unreached) != 0 || len(r.Rebuilt) != 0 {
+		t.Errorf("back with the same UID: nothing to say: %+v", r)
+	}
+
+	// A cluster in pull mode is not reached from the management cluster.
+	b.pull["prod-eu"] = true
+	if r, _ = w.Once(); len(r.Unreached) != 1 || !strings.Contains(r.Unreached[0].Why, "pull mode") {
+		t.Errorf("a cluster in pull mode is named: %+v", r)
+	}
+	b.pull["prod-eu"] = false
+
+	// A kubeconfig in --kubeconfigs reaches the cluster instead of Sveltos's.
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "prod-eu.kubeconfig"), []byte("cluster: prod-eu"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	w.opts.KubeconfigDir = dir
+	b.calls = nil
+	b.uids["prod-eu"] = "uid-prod-eu-4"
+	if r, _ = w.Once(); len(r.Rebuilt) != 1 {
+		t.Errorf("read through --kubeconfigs: %+v", r)
+	}
+	for _, c := range b.calls {
+		if strings.Contains(c, "prod-eu-sveltos-kubeconfig") || strings.Contains(c, "sveltoscluster -n projectsveltos prod-eu ") {
+			t.Errorf("prod-eu is reached through its kubeconfig in --kubeconfigs: %s", c)
+		}
+		if strings.HasPrefix(c, "kubectl get namespace kube-system --kubeconfig ") && strings.Contains(c, dir) && !strings.Contains(c, filepath.Join(dir, "prod-eu.kubeconfig")) {
+			t.Errorf("each cluster has its own file: %s", c)
+		}
+	}
+	// The kubeconfigs taken from Sveltos's Secrets are removed once read.
+	for _, k := range b.kubeconfigs {
+		if _, err := os.Stat(k); err == nil && !strings.HasPrefix(k, dir) {
+			t.Errorf("%s was left behind", k)
 		}
 	}
 }

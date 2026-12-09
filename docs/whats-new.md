@@ -29,6 +29,20 @@ walkthrough.
 
 ## Unreleased
 
+**`cub sveltos watch` has Sveltos deliver again to a cluster rebuilt under
+the same name** (#148). Sveltos delivers nothing to a cluster deleted,
+created again and registered again before it marks the cluster down. The
+watcher now reads each cluster's `kube-system` UID at every look, keeps it on
+the cluster's variant Spaces (`sveltos.confighub.com/cluster-uid`), and when
+it changes, marks the cluster's delivery profiles with
+`profile.projectsveltos.io/redeploy`. A new flag, `--kubeconfigs`, reaches
+clusters whose Sveltos kubeconfig names an address only the management
+cluster reaches, as for `cub sveltos facts`. See [the onboarding
+guide](user/onboard-your-sveltos-fleet.md#a-cluster-rebuilt-under-the-same-name).
+On kind with Sveltos v1.18.0, a cluster rebuilt and registered again 49
+seconds after it was deleted had everything back 10 seconds later
+([the log](../examples/onboard/rebuilt-cluster-2026-12-09.log)).
+
 - The onboarding, GPU and Meridian examples install Sveltos v1.18.0, the
   latest release. Onboarding ran end to end on it against ConfigHub
   v0.11.33: `apply.sh`, `handover.sh`, both delivery profiles `Provisioned`
