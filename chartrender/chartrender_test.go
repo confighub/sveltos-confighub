@@ -136,3 +136,41 @@ func TestHelmShowsTheReasonHelmGives(t *testing.T) {
 		t.Errorf("the error should carry Helm's reason, not its advice: %v", err)
 	}
 }
+
+// A rendering's Secrets come apart from the rest, each part byte for byte.
+func TestSplitSecrets(t *testing.T) {
+	in := "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: app\n" +
+		"---\n# Source: app/templates/secret.yaml\napiVersion: v1\nkind: Secret\nmetadata:\n  name: creds\n  namespace: app\ndata:\n  password: aHVudGVyMg==\n" +
+		"---\n# Source: app/templates/deploy.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n  namespace: app\n" +
+		"---\n# Source: app/templates/token.yaml\napiVersion: v1\nkind: Secret\nmetadata:\n  name: token\n  namespace: app\nstringData:\n  token: abc\n"
+	rest, secrets, err := SplitSecrets([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRest := "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: app\n" +
+		"---\n# Source: app/templates/deploy.yaml\napiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: web\n  namespace: app\n"
+	if string(rest) != wantRest {
+		t.Errorf("the rest, as rendered:\n%s", rest)
+	}
+	if strings.Contains(string(rest), "aHVudGVyMg") || strings.Contains(string(rest), "abc") || !strings.Contains(string(secrets), "name: creds") || !strings.Contains(string(secrets), "name: token") {
+		t.Errorf("both Secrets, and only they, are split out:\n%s", secrets)
+	}
+	if _, _, err := SplitSecrets([]byte("kind: Secret\nmetadata: {name: a}\n---\nkind: Secret\nmetadata: {name: b}\n")); err != nil {
+		t.Errorf("Secrets only: %v", err)
+	}
+	if rest, secrets, _ := SplitSecrets([]byte("kind: ConfigMap\nmetadata: {name: a}\n")); len(secrets) != 0 || len(rest) == 0 {
+		t.Errorf("no Secret: everything is the rest")
+	}
+}
+
+// A separator with a comment after it still starts a document, and a List
+// holding a Secret is refused rather than kept whole in the rest.
+func TestSplitSecretsSeparatorsAndLists(t *testing.T) {
+	rest, secrets, err := SplitSecrets([]byte("kind: ConfigMap\nmetadata: {name: a}\n--- # the Secret\nkind: Secret\nmetadata: {name: s}\ndata: {k: dg==}\n---\t\nkind: ConfigMap\nmetadata: {name: b}\n"))
+	if err != nil || strings.Contains(string(rest), "dg==") || !strings.Contains(string(rest), "name: b") || !strings.Contains(string(secrets), "--- # the Secret\nkind: Secret") {
+		t.Errorf("each separator starts a document: %v\nrest:\n%s\nsecrets:\n%s", err, rest, secrets)
+	}
+	if _, _, err := SplitSecrets([]byte("apiVersion: v1\nkind: List\nmetadata: {name: l}\nitems:\n- kind: Secret\n  metadata: {name: s}\n  data: {k: dg==}\n")); err == nil || !strings.Contains(err.Error(), "List l holds a Secret") {
+		t.Errorf("a List holding a Secret is refused: %v", err)
+	}
+}

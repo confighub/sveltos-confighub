@@ -74,6 +74,19 @@ func RenderPlan(plan *Plan, next bool) string {
 		for _, u := range p.Units {
 			out = append(out, fmt.Sprintf("    unit   %-*s  %s: %s", uw, u.Slug, u.Source, u.Summary()))
 		}
+		for _, m := range p.Members {
+			for _, s := range m.ChartSecrets {
+				var shown []string
+				for _, o := range s.Objects {
+					shown = append(shown, fmt.Sprintf("%s (keys %s)", o.Shown(), strings.Join(secretKeys(o), ", ")))
+				}
+				from := ""
+				if len(p.Members) > 1 {
+					from = " for profile " + m.Name
+				}
+				out = append(out, fmt.Sprintf("  secrets  %s/%s  on the management cluster, not in ConfigHub: what chart %s renders%s, %s", secretNamespace, s.Name, s.Unit, from, strings.Join(shown, "; ")))
+			}
+		}
 		for _, c := range p.Classes {
 			differs := "the same as the base"
 			if len(c.Departures) > 0 {
@@ -668,6 +681,22 @@ func ApplyScript(plan *Plan) string {
 			"# A Secret an earlier apply.sh wrote with kubectl apply keeps a copy of its",
 			"# credential in this annotation, even when its token is kept: drop it.",
 			fmt.Sprintf(`k annotate secret -n %s %s kubectl.kubernetes.io/last-applied-configuration- >/dev/null 2>&1 || true`, secretNamespace, secret))
+		first := true
+		for _, p := range plan.Profiles {
+			if !p.hasChartSecrets() {
+				continue
+			}
+			if first {
+				L = append(L,
+					"# The Secrets the charts render, which ConfigHub does not hold: each delivery",
+					"# profile reads its chart's from a Secret here, written from the chart's",
+					"# values in secrets/. A server-side apply keeps no copy of them in an",
+					"# annotation, as kubectl apply would. A change to one reaches every cluster",
+					"# its profile delivers to at once, not stage by stage.")
+				first = false
+			}
+			L = append(L, applyChartSecrets(p))
+		}
 		var live []string
 		for _, p := range plan.Profiles {
 			if p.Live {
@@ -784,7 +813,10 @@ func HandoverScript(plan *Plan) string {
 		"# handover would change since Helm installed it.",
 		"# CLUSTER_KUBECONFIGS, if set, is a directory of <cluster>.kubeconfig files for",
 		"# clusters Sveltos reaches at an address only the management cluster can.",
-		`compare() { ${SVELTOS:-cub sveltos} compare ${MGMT_CONTEXT:+--kube-context "$MGMT_CONTEXT"} ${CLUSTER_KUBECONFIGS:+--kubeconfig-dir "$CLUSTER_KUBECONFIGS"} --cluster "$1" --release "$2" --space "$3" --unit "$4" --fields || differs=1; }`,
+		"# A fifth argument names the management cluster's Secret holding the Secrets",
+		"# the chart renders, which ConfigHub does not hold; their values are compared",
+		"# and never shown.",
+		`compare() { ${SVELTOS:-cub sveltos} compare ${MGMT_CONTEXT:+--kube-context "$MGMT_CONTEXT"} ${CLUSTER_KUBECONFIGS:+--kubeconfig-dir "$CLUSTER_KUBECONFIGS"} --cluster "$1" --release "$2" --space "$3" --unit "$4" ${5:+--chart-secrets "$5"} --fields || differs=1; }`,
 		`differs=`,
 		"# released <variant Space>: the variant has a published release that holds",
 		"# units, for its delivery profile to deliver. Without one, the live profile",
@@ -869,7 +901,13 @@ func HandoverScript(plan *Plan) string {
 					}
 					first = false
 					ref := v.ClusterRef
-					compares = append(compares, line("compare", ref.Kind+"/"+ref.Namespace+"/"+ref.Name, u.Chart.Namespace+"/"+u.Chart.Release, v.Space, u.Slug))
+					args := []string{"compare", ref.Kind + "/" + ref.Namespace + "/" + ref.Name, u.Chart.Namespace + "/" + u.Chart.Release, v.Space, u.Slug}
+					for _, s := range m.ChartSecrets {
+						if s.Unit == u.Slug {
+							args = append(args, secretNamespace+"/"+s.Name)
+						}
+					}
+					compares = append(compares, line(args...))
 				}
 			}
 		}
@@ -918,6 +956,9 @@ func HandoverScript(plan *Plan) string {
 	}
 	L = append(L, "", "echo "+q("== the delivery profiles"))
 	for _, p := range live {
+		if p.hasChartSecrets() {
+			L = append(L, applyChartSecrets(p), "log "+q("applied the Secrets its charts render, from "+chartSecretsFile(p)))
+		}
 		L = append(L, line("k", "apply", "-f", "management/"+p.Name+".yaml"), "log "+q("applied the delivery profiles in management/"+p.Name+".yaml"))
 		if m := plan.Management; m != nil {
 			for _, b := range m.ByProfile {
@@ -1293,6 +1334,9 @@ func renderCommand(p Profile, u Unit) string {
 	cmd := line(u.Chart.HelmCommand(values)...)
 	if bytes.HasPrefix(u.raw, []byte(chartrender.NamespaceDoc(u.Chart.Namespace))) {
 		cmd = "{ printf " + q(`apiVersion: v1\nkind: Namespace\nmetadata:\n  name: %s\n`) + " " + q(u.Chart.Namespace) + "; " + cmd + "; }"
+	}
+	if len(u.Secrets) > 0 {
+		cmd += " | cub sveltos without-secrets"
 	}
 	return cmd
 }

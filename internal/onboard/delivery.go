@@ -63,6 +63,16 @@ func policyUnitsOf(profile string, spec map[string]any, configMaps map[string]Do
 			problems = append(problems, fmt.Sprintf("%s: ConfigMap %s holds no objects", profile, key))
 			continue
 		}
+		var secrets []string
+		for _, o := range objects {
+			if o.Kind == "Secret" {
+				secrets = append(secrets, o.Shown())
+			}
+		}
+		if len(secrets) > 0 {
+			problems = append(problems, fmt.Sprintf("%s: ConfigMap %s holds %s, and ConfigHub would hold its values; move it to a Secret of type addons.projectsveltos.io/cluster-profile named in policyRefs, which each delivery profile keeps reading as it is", profile, key, strings.Join(secrets, ", ")))
+			continue
+		}
 		units = append(units, Unit{Slug: Slug(name), Source: "ConfigMap " + key, Objects: objects})
 		policies = append(policies, key)
 	}
@@ -78,7 +88,7 @@ const VariantLabel = "sveltos.confighub.com/variant"
 // variant's releases to its cluster: addressed to that cluster alone, reading
 // the variant's latest release from the ConfigHub gateway, and keeping every
 // other setting of the profile it replaces, such as its syncMode.
-func deliveryProfile(v Variant, source *yaml.Node, gw Gateway, secretName string, keptHooks bool, checks []*yaml.Node) *yaml.Node {
+func deliveryProfile(v Variant, source *yaml.Node, gw Gateway, secretName string, chartSecrets []string, keptHooks bool, checks []*yaml.Node) *yaml.Node {
 	metadata := mapping(scalar("name"), scalar(v.ProfileName))
 	// The profile's own labels, and the variant it delivers, so one cluster's
 	// delivery profile can be applied alone: kubectl apply -l.
@@ -102,6 +112,15 @@ func deliveryProfile(v Variant, source *yaml.Node, gw Gateway, secretName string
 		scalar("deploymentType"), scalar("Remote"),
 		scalar("remoteURL"), gw.remoteURL(v.Space, secretName))
 	refs := seq(gateway)
+	// The Secrets the charts render, which ConfigHub does not hold, after the
+	// release, which holds their Namespaces.
+	for _, name := range chartSecrets {
+		refs.Content = append(refs.Content, mapping(
+			scalar("deploymentType"), scalar("Remote"),
+			scalar("kind"), scalar("Secret"),
+			scalar("namespace"), scalar(secretNamespace),
+			scalar("name"), scalar(name)))
+	}
 	if s := mapGet(source, "spec"); s != nil {
 		for i := 0; i+1 < len(s.Content); i += 2 {
 			switch s.Content[i].Value {

@@ -24,7 +24,11 @@ func WriteApply(plan *Plan, dir string) (string, error) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 			return err
 		}
-		return os.WriteFile(path, data, mode)
+		if err := os.WriteFile(path, data, mode); err != nil {
+			return err
+		}
+		// WriteFile sets the mode of a file it creates only.
+		return os.Chmod(path, mode)
 	}
 	// profiles.yaml keeps every profile as its owner wrote it, with the
 	// ConfigMaps it names, so a joining cluster is planned from it and a
@@ -58,6 +62,21 @@ func WriteApply(plan *Plan, dir string) (string, error) {
 			}
 		}
 		files = append(files, outFile{p.Name + "/change-workflow.yaml", []byte(p.WorkflowText), 0o644})
+		// The Secrets the charts render hold values ConfigHub must not: only
+		// apply.sh reads them, to write them on the management cluster.
+		var secrets []any
+		for _, m := range p.Members {
+			for _, s := range m.ChartSecrets {
+				secrets = append(secrets, s.secretDoc())
+			}
+		}
+		if len(secrets) > 0 {
+			data, err := EncodeYAML(secrets...)
+			if err != nil {
+				return "", err
+			}
+			files = append(files, outFile{chartSecretsFile(p), data, 0o600}, outFile{"secrets/.gitignore", []byte("# Secret values: keep them out of version control.\n*\n"), 0o644})
+		}
 	}
 	if m := plan.Management; m != nil {
 		for _, b := range m.ByProfile {

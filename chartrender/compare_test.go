@@ -69,3 +69,16 @@ func TestReleaseManifest(t *testing.T) {
 		t.Errorf("a record that is not a Helm release is an error")
 	}
 }
+
+// A Secret that differs is named by its paths, and its values are not shown.
+func TestCompareHidesSecretValues(t *testing.T) {
+	manifest := "apiVersion: v1\nkind: Secret\nmetadata: {name: creds, namespace: app}\ndata: {password: aHVudGVyMg==}\n"
+	stored := "apiVersion: v1\nkind: Secret\nmetadata: {name: creds, namespace: app}\ndata: {password: c3dvcmRmaXNo}\n"
+	c, err := Compare([]byte(manifest), []byte(stored), "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(c.Differences) != 1 || !strings.Contains(c.Differences[0], "data.password differs") || strings.Contains(c.Differences[0], "aHVudGVyMg") || strings.Contains(c.Differences[0], "c3dvcmRmaXNo") {
+		t.Errorf("the path, never the values: %v", c.Differences)
+	}
+}
