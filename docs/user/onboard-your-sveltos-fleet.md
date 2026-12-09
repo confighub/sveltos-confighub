@@ -199,6 +199,59 @@ with the next release, as a Helm upgrade runs it. A chart with hooks for
 delete or test cannot be kept this way, since they would run at install too;
 the plan says so.
 
+### Secrets a chart renders
+
+ConfigHub holds no Secret value. A chart that renders a Secret, such as
+oauth2-proxy's client secret from its values, gets a unit holding the rest
+of its rendering. The Secrets it renders go into one Secret on the management
+cluster per profile and chart, `projectsveltos/confighub-<profile>-<release>`,
+of type `addons.projectsveltos.io/cluster-profile`, whose content Sveltos
+deploys. Each delivery profile names it in `policyRefs`, after the release,
+which holds their Namespace, so a cluster that joins or is rebuilt still gets
+them once `apply.sh`, yours or the one `cub sveltos watch` runs, has written
+it. Two profiles whose names come out the same, such as profile `a-b` with
+chart `c` and profile `a` with chart `b-c`, are a problem in the plan. The
+plan names each one with its keys, never its values:
+
+```text
+    unit   oauth2-proxy  chart oauth2-proxy 7.12.0 from https://oauth2-proxy.github.io/manifests: 5 objects
+  secrets  projectsveltos/confighub-oauth2-proxy-oauth2-proxy  on the management cluster, not in ConfigHub: what chart oauth2-proxy renders, Secret oauth2-proxy/oauth2-proxy (keys client-id, client-secret, cookie-secret)
+```
+
+After onboarding, a Secret's values live where they lived before, in the
+profile's chart values, which `apply` also keeps in `profiles.yaml` and the
+chart's values file, as it always has, readable as your other files are. And
+they live in three new places, none of them ConfigHub:
+
+- `secrets/<profile>.yaml` in the `--out` directory, readable by you alone,
+  with a `.gitignore` that keeps it out of git;
+- the management cluster's Secret, which `apply.sh` writes from that file
+  with a server-side apply, so no copy lands in an annotation, as
+  `kubectl apply` would leave one;
+- each cluster, as before, where Sveltos deploys them.
+
+Two things follow. A change to these Secrets reaches every cluster the
+profile delivers to at once, when the management cluster's Secret changes,
+not stage by stage, and ConfigHub's history does not show it. And `compare`
+reads them from the management cluster, so `handover.sh` checks them too.
+
+Measured on kind with Sveltos v1.18.0, with a live profile installing
+oauth2-proxy 7.12.0 on two clusters:
+- no unit in ConfigHub held the client secret, raw or encoded, nor any Secret;
+- `handover.sh` compared the Secret with the rest, 5 objects the same on each
+  cluster, and handed over;
+- each cluster's Secret kept its uid and its data, and gained Sveltos's
+  labels and annotations;
+- a Secret deleted on a cluster was back from the management cluster 5
+  seconds after its delivery profile was marked for redeploy.
+
+See [the log](../../examples/onboard/chart-secrets-2026-12-09.log).
+
+A Secret that a policy ConfigMap holds would put its values in ConfigHub, so
+the plan names it as a problem: move it to a Secret of type
+`addons.projectsveltos.io/cluster-profile` named in `policyRefs`, which each
+delivery profile keeps reading as it is.
+
 ## 3. Write the steps, read them, run them
 
 ```bash
@@ -243,7 +296,8 @@ releases cannot read the gzipped layers ConfigHub's gateway serves), then:
    prints the command for each such variant instead. Once a variant has its
    baseline, running the script again counts it as released. Every change
    after the baseline goes through the workflow.
-6. On your management cluster, adds the gateway Secret and the delivery
+6. On your management cluster, adds the gateway Secret, the Secrets the
+   charts render ([above](#secrets-a-chart-renders)), and the delivery
    profiles. From then on Sveltos delivers each variant's latest release to
    its cluster, within a minute of it being published, and puts back
    anything changed by hand. The script also marks each delivery profile
@@ -409,7 +463,9 @@ eu-central-prod1 web: the handover would change fields set on the cluster, which
 A value written another way but equal, such as a cpu request released as
 `0.1` that the cluster holds as `100m`, is not named. A Secret is compared
 key by key with the values on the cluster, and a key that differs is named,
-with who set it, never with its values; nor are env values shown. An object the cluster refuses even in a dry
+with who set it, never with its values; nor are env values shown. The
+Secrets a chart renders, which ConfigHub does not hold, are read from the
+management cluster's Secret that delivers them, and compared the same way. An object the cluster refuses even in a dry
 run, say a webhook denies it or a field cannot change, is named with the
 cluster's reason, and stops the handover as well: the delivery profile
 would likely be refused the same way.
@@ -651,6 +707,25 @@ cub unit update --space sveltos-kyverno-base kyverno kyverno.yaml --change-desc 
 
 The `printf` puts back the Namespace the chart does not render, which onboarding
 put in front; `apply.sh` notes the exact command, with it or without it.
+For a chart that renders Secrets, the command ends with `| cub sveltos
+without-secrets`, which drops them, so the update stores none of their
+values; it refuses empty input, as when `helm template` fails, and
+`set -o pipefail` stops the pipe there too. If the new version changes them,
+write them to a file with `--secrets-to`, readable by you alone, and update
+the management cluster's Secret with it, knowing that every cluster takes
+the new Secrets at once. Delete the file afterwards:
+
+```bash
+set -o pipefail
+helm template oauth2-proxy oauth2-proxy --repo https://oauth2-proxy.github.io/manifests --version 7.13.0 \
+    --namespace oauth2-proxy --include-crds --no-hooks -f onboard/oauth2-proxy/oauth2-proxy.values.yaml |
+  cub sveltos without-secrets --secrets-to oauth2-proxy-secrets.yaml > oauth2-proxy.yaml
+kubectl create secret generic confighub-oauth2-proxy-oauth2-proxy -n projectsveltos \
+    --type addons.projectsveltos.io/cluster-profile --from-file=oauth2-proxy.yaml=oauth2-proxy-secrets.yaml \
+    --dry-run=client -o yaml |
+  kubectl apply --server-side --force-conflicts --field-manager cub-sveltos -f -
+rm oauth2-proxy-secrets.yaml
+```
 A chart onboarded before v0.14.1 was rendered with `cub helm template`, whose
 layout differs, so its first upgrade this way shows a large text diff. Review
 it with `-o mutations`, which lists only the fields that changed.

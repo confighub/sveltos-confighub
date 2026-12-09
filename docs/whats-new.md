@@ -29,6 +29,29 @@ walkthrough.
 
 ## Unreleased
 
+**ConfigHub holds no Secret value** (#90). A chart that renders a Secret no
+longer puts it in its unit. The unit holds the rest of the chart, and the
+Secrets go into one Secret per profile and chart on the management cluster,
+`projectsveltos/confighub-<profile>-<release>`, of the type whose content
+Sveltos deploys. Each delivery profile names it after the release, so a
+cluster that joins or is rebuilt still gets them. The plan names each Secret
+with its keys, never its values. `apply` writes them to `secrets/`, readable
+by you alone and kept out of git, and `apply.sh` writes them on the
+management cluster. `handover.sh` compares them with what Helm installed,
+naming a key that differs without its value. A change to them reaches every
+cluster at once, not stage by stage. A new command, `cub sveltos
+without-secrets`, drops them from a chart upgrade's rendering. A policy
+ConfigMap that holds a Secret is now a problem in the plan. See [the
+onboarding guide](user/onboard-your-sveltos-fleet.md#secrets-a-chart-renders).
+On kind with Sveltos v1.18.0, oauth2-proxy 7.12.0 onboarded with no Secret in
+ConfigHub, and the handover left each cluster's Secret with its uid and data
+([the log](../examples/onboard/chart-secrets-2026-12-09.log)).
+
+- `compare --fields` no longer names a field that is absent before and after
+  the handover as one it would change. A chart that renders an unset value
+  as null, as oauth2-proxy does for its probe delays, stopped the handover
+  for nothing.
+
 **What Sveltos v1.17.0 added, used where it helps** (#148). Measured with
 Sveltos v1.18.0 on kind ([the log](../examples/onboard/sveltos-v1.17-features-2026-12-09.log)).
 - **Drift put back.** `cub sveltos status` names what Sveltos last put back on

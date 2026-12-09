@@ -70,7 +70,8 @@ func Compare(manifest, stored []byte, releaseNamespace string) (Comparison, erro
 			continue
 		}
 		var paths []string
-		diffPaths("", a, b, &paths)
+		// A Secret's values are named by their paths alone, never shown.
+		diffPaths("", a, b, o.kind == "Secret", &paths)
 		c.Differences = append(c.Differences, fmt.Sprintf("%s: %s", o, strings.Join(paths, "; ")))
 	}
 	for _, k := range sortedKeys(held) {
@@ -192,8 +193,9 @@ func withoutNulls(v any) any {
 	return v
 }
 
-// diffPaths names where two values differ, at most a few, with both values.
-func diffPaths(path string, a, b any, out *[]string) {
+// diffPaths names where two values differ, at most a few, with both values
+// unless hide says not to show them.
+func diffPaths(path string, a, b any, hide bool, out *[]string) {
 	const most = 4
 	if len(*out) >= most {
 		return
@@ -219,7 +221,7 @@ func diffPaths(path string, a, b any, out *[]string) {
 				p = path + "." + k
 			}
 			if !reflect.DeepEqual(am[k], bm[k]) {
-				diffPaths(p, am[k], bm[k], out)
+				diffPaths(p, am[k], bm[k], hide, out)
 			}
 		}
 		return
@@ -229,9 +231,13 @@ func diffPaths(path string, a, b any, out *[]string) {
 	if alok && blok && len(al) == len(bl) {
 		for i := range al {
 			if !reflect.DeepEqual(al[i], bl[i]) {
-				diffPaths(fmt.Sprintf("%s[%d]", path, i), al[i], bl[i], out)
+				diffPaths(fmt.Sprintf("%s[%d]", path, i), al[i], bl[i], hide, out)
 			}
 		}
+		return
+	}
+	if hide {
+		*out = append(*out, fmt.Sprintf("%s differs on the cluster from what is stored (values not shown)", path))
 		return
 	}
 	*out = append(*out, fmt.Sprintf("%s is %s on the cluster, %s stored", path, shown(a), shown(b)))

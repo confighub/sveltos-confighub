@@ -73,6 +73,11 @@ type Unit struct {
 	Objects []Object
 	// Hooks are the Helm hook manifests the rendering left out.
 	Hooks []Hook
+	// Secrets are the Secrets a chart renders, which the unit leaves out so
+	// that ConfigHub holds no Secret value, and secretText their rendering;
+	// see ChartSecret.
+	Secrets    []Object
+	secretText []byte
 	// raw is a chart's rendering as it was printed, in its order and without
 	// the stray line, so rendering the next version the same way shows a
 	// reviewer only what changed.
@@ -266,12 +271,30 @@ func renderUnits(profile string, charts []Chart, rc *renderCache) ([]Unit, []str
 			slug = Slug(c.Namespace + "-" + c.Release)
 		}
 		chart := c
-		raw, objects := r.raw, r.objects
+		// The Secrets it renders are kept out of ConfigHub; a rendering whose
+		// Secrets cannot be told apart from the rest is refused, not stored.
+		raw, secretText, err := chartrender.SplitSecrets(r.raw)
+		var objects, secrets []Object
+		if err == nil {
+			objects, err = objectsOf(raw)
+		}
+		if err == nil {
+			secrets, err = objectsOf(secretText)
+		}
+		for _, o := range objects {
+			if err == nil && o.Kind == "Secret" {
+				err = fmt.Errorf("Secret %s could not be told apart from the rest of the rendering", o.Shown())
+			}
+		}
+		if err != nil {
+			problems = append(problems, fmt.Sprintf("%s: chart %s %s: keeping its Secrets out of ConfigHub: %s", profile, c.Ref, c.Version, err))
+			continue
+		}
 		source := strings.TrimSpace("chart " + c.Ref + " " + c.Version)
 		if c.Repo != "" {
 			source += " from " + c.Repo
 		}
-		units = append(units, Unit{Slug: slug, Source: source, Chart: &chart, Objects: objects, Hooks: r.hooks, raw: raw})
+		units = append(units, Unit{Slug: slug, Source: source, Chart: &chart, Objects: objects, Hooks: r.hooks, Secrets: secrets, secretText: secretText, raw: raw})
 	}
 	return units, problems
 }

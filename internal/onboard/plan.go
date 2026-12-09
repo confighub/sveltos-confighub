@@ -6,6 +6,7 @@ package onboard
 
 import (
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -187,6 +188,28 @@ type Member struct {
 	// ManagedBy names what applies the profile, such as a Flux Kustomization,
 	// which would apply it again after the handover deleted it.
 	ManagedBy string
+	// ChartSecrets are the Secrets its charts render, kept out of ConfigHub.
+	ChartSecrets []ChartSecret
+}
+
+// ChartSecret is the Secrets one chart renders for one input profile. They
+// stay out of ConfigHub: the chart's unit holds the rest of its rendering,
+// and the profile's delivery profiles read these from a Secret of type
+// addons.projectsveltos.io/cluster-profile on the management cluster, which
+// apply.sh writes, so a cluster that joins or is rebuilt still gets them.
+type ChartSecret struct {
+	// Name is the management cluster's Secret, in secretNamespace.
+	Name    string
+	Unit    string
+	Objects []Object
+	// text is the Secrets as the chart rendered them.
+	text []byte
+}
+
+// chartSecretName names the management cluster's Secret that holds the
+// Secrets a profile's chart renders.
+func chartSecretName(profile, unit string) string {
+	return "confighub-" + Slug(profile) + "-" + unit
 }
 
 // Skipped is a profile left as it is, with the reason.
@@ -994,7 +1017,7 @@ func PlanFleet(docs []Doc, opts Options) (*Plan, error) {
 			_, hasStatus := m.doc.value["status"]
 			source := sourceOf(m.doc.node, m.doc.value)
 			meta := obj(m.doc.value["metadata"])
-			member := Member{Name: m.name, Live: hasUID || hasStatus, Source: source, UID: str(meta["uid"]), ManagedBy: managedBy(m.doc.value)}
+			member := Member{Name: m.name, Live: hasUID || hasStatus, Source: source, UID: str(meta["uid"]), ManagedBy: managedBy(m.doc.value), ChartSecrets: r.secrets[m.name]}
 			if g, ok := meta["generation"]; ok && g != nil {
 				member.Generation = fmt.Sprint(g)
 			}
@@ -1049,8 +1072,12 @@ func PlanFleet(docs []Doc, opts Options) (*Plan, error) {
 		for _, p := range plan.Profiles {
 			set := DeliverySet{Profile: p.Name, Unit: "delivery-" + Slug(p.Name)}
 			sources := map[string]*yaml.Node{}
+			secrets := map[string][]string{}
 			for _, mb := range p.Members {
 				sources[mb.Name] = mb.Source
+				for _, s := range mb.ChartSecrets {
+					secrets[mb.Name] = append(secrets[mb.Name], s.Name)
+				}
 			}
 			keptHooks := false
 			for _, u := range p.Units {
@@ -1060,7 +1087,7 @@ func PlanFleet(docs []Doc, opts Options) (*Plan, error) {
 			}
 			checks := healthChecks(p.Units)
 			for _, v := range p.Variants {
-				set.Profiles = append(set.Profiles, deliveryProfile(v, sources[v.Member], gateway, gatewaySecretName(plan.TargetsSpace), keptHooks, checks))
+				set.Profiles = append(set.Profiles, deliveryProfile(v, sources[v.Member], gateway, gatewaySecretName(plan.TargetsSpace), secrets[v.Member], keptHooks, checks))
 				set.Spaces = append(set.Spaces, v.Space)
 			}
 			set.Health = continuousHealth(p)
@@ -1125,6 +1152,23 @@ func PlanFleet(docs []Doc, opts Options) (*Plan, error) {
 	for _, s := range spaces {
 		if len(s) > 63 {
 			plan.Problems = append(plan.Problems, fmt.Sprintf("%s is longer than 63 characters; pass a shorter --prefix", s))
+		}
+	}
+	// The management cluster's Secrets are named from profile and chart
+	// release joined by hyphens, so two of them can come out the same: profile
+	// a-b with chart c, and profile a with chart b-c. One would overwrite the
+	// other, and a cluster would get another chart's Secrets.
+	secretOwner := map[string]string{gatewaySecretName(plan.TargetsSpace): "the gateway's credential"}
+	for _, p := range plan.Profiles {
+		for _, m := range p.Members {
+			for _, s := range m.ChartSecrets {
+				owner := fmt.Sprintf("what %s's chart %s renders", m.Name, s.Unit)
+				if was, clash := secretOwner[s.Name]; clash && was != owner {
+					plan.Problems = append(plan.Problems, fmt.Sprintf("Secret %s/%s would hold both %s and %s; rename one of the profiles", secretNamespace, s.Name, was, owner))
+					continue
+				}
+				secretOwner[s.Name] = owner
+			}
 		}
 	}
 	for _, p := range plan.Profiles {
@@ -1308,4 +1352,71 @@ func familyName(members []profileDoc, classes []string) string {
 		}
 	}
 	return str(obj(members[0].value["metadata"])["name"])
+}
+
+// hasChartSecrets says whether the profile's charts render Secrets.
+func (p Profile) hasChartSecrets() bool {
+	for _, m := range p.Members {
+		if len(m.ChartSecrets) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// chartSecretsFile is where apply writes the Secrets a profile's charts
+// render, as the management cluster's Secrets that hold them.
+func chartSecretsFile(p Profile) string { return "secrets/" + p.Name + ".yaml" }
+
+// applyChartSecrets is the command that writes them on the management cluster.
+func applyChartSecrets(p Profile) string {
+	return line("k", "apply", "--server-side", "--force-conflicts", "--field-manager", chartSecretsManager, "-f", chartSecretsFile(p))
+}
+
+// chartSecretsManager is the field manager that writes the chart Secrets.
+const chartSecretsManager = "cub-sveltos"
+
+// secretDoc is the management cluster's Secret holding what one chart
+// renders: a Secret Sveltos deploys the content of, one key per chart.
+func (s ChartSecret) secretDoc() *yaml.Node {
+	text := strings.TrimPrefix(string(s.text), "---\n")
+	return mapping(
+		scalar("apiVersion"), scalar("v1"),
+		scalar("kind"), scalar("Secret"),
+		scalar("metadata"), mapping(scalar("name"), scalar(s.Name), scalar("namespace"), scalar(secretNamespace)),
+		scalar("type"), scalar(secretType),
+		scalar("data"), mapping(scalar(s.Unit+".yaml"), scalar(base64.StdEncoding.EncodeToString([]byte(text)))))
+}
+
+// secretKeys are the keys a Secret states, in data and stringData, sorted.
+func secretKeys(o Object) []string {
+	seen := map[string]bool{}
+	var keys []string
+	for _, field := range []string{"data", "stringData"} {
+		for k := range obj(o.Value[field]) {
+			if !seen[k] {
+				seen[k] = true
+				keys = append(keys, k)
+			}
+		}
+	}
+	sort.Strings(keys)
+	if len(keys) == 0 {
+		return []string{"none"}
+	}
+	return keys
+}
+
+// SecretsShown names each Secret in a rendering with its keys, never its
+// values.
+func SecretsShown(rendering []byte) []string {
+	objects, err := objectsOf(rendering)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, o := range objects {
+		out = append(out, fmt.Sprintf("%s (keys %s)", o.Shown(), strings.Join(secretKeys(o), ", ")))
+	}
+	return out
 }
