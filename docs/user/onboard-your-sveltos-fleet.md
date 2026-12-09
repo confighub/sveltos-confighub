@@ -1021,20 +1021,23 @@ rebuilt-<new UID>`, and Sveltos delivers everything again:
   the cluster it is named for: one that reached another cluster would read as
   a rebuild. A cluster it cannot reach, or one in pull mode without such a
   file, is named once, and read again at each look. Up to eight clusters are
-  read at once, each given ten seconds.
+  read at once; reading a cluster's `kube-system` gives up after ten seconds.
 - **What it does not catch:** a cluster it never read before the rebuild. The
   first look records each cluster's UID and marks nothing; after that the UID
   is kept in ConfigHub, so a rebuild while the watcher is stopped is found
   when it starts again.
-- **A mark that cannot be set** is tried again at the next look.
+- **A mark that cannot be set** is tried again at the next look. A mark set
+  whose record ConfigHub refused is set again, unchanged, at the next look,
+  and the rebuild is reported again.
 
 Measured on 9 December 2026, on kind with Sveltos v1.18.0
 ([the log](../../examples/onboard/rebuilt-cluster-2026-12-09.log)): prod-us
 was deleted, created again and registered again 49 seconds later, and Sveltos
-never marked it down. The watcher read the new cluster through `--kubeconfigs`
-two seconds before Sveltos had it, marked its delivery profile, and podinfo
-was back on it 10 seconds after it was registered again. The other cluster was
-left alone.
+never marked it down. The watcher read the clusters only through
+`--kubeconfigs`, as Sveltos's addresses on kind are not reachable from the
+host. It read the new cluster two seconds before Sveltos had it and marked its
+delivery profile, and podinfo was back on it 10 seconds after it was
+registered again. The other cluster was left alone.
 
 ## What you will see
 

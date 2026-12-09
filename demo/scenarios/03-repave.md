@@ -54,9 +54,9 @@ go down got nothing ([the log](../proof/repave-v1.18.0-2026-12-08.log)). The
 demo installs v1.16.1, so the outage does not depend on how long the repave
 takes. The demo does not run `cub sveltos watch`, which marks a rebuilt
 cluster's delivery profiles itself ([known
-behaviours](../../docs/user/known-behaviours.md)). Why a rebuilt cluster is not seen as new is an open question for the
-Sveltos maintainers, with no issue open for it upstream yet; if their answer
-changes it, this page will say so.
+behaviours](../../docs/user/known-behaviours.md)). Why a rebuilt cluster is
+not seen as new is an open question for the Sveltos maintainers, with no issue
+open for it upstream yet; if their answer changes it, this page will say so.
 
 ```bash
 source demo/env.sh
