@@ -9,8 +9,11 @@
 #   source demo/env.sh && bash $DEMO/setup/repave.sh prod-us-2           one cluster
 #   source demo/env.sh && bash $DEMO/setup/repave.sh --redeliver prod    and ask Sveltos to deliver again
 #
-# Without --redeliver, Sveltos (measured on v1.16.0) does not know a cluster is new: it keeps
-# its record that every profile was delivered, and delivers nothing. With it,
+# Without --redeliver, Sveltos (measured on v1.16.0 and v1.16.1, which the demo installs)
+# does not know a cluster is new: it keeps its record that every profile was
+# delivered, and delivers nothing. From v1.17.0 it delivers again to a cluster
+# it saw go down first, after three failed connection checks, under three
+# minutes on kind (demo/proof/repave-v1.18.0-2026-12-08.log). With it,
 # the job registers each rebuilt cluster as a new one (its SveltosCluster made
 # again), so that record fails and Sveltos delivers everything again. It writes
 # no delivery profile, so a policy on profiles, such as outage 2's, does not

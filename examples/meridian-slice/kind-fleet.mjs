@@ -1,5 +1,5 @@
 // The Meridian slice on kind: a management cluster running stock Sveltos
-// v1.16.1 (which registers itself as mgmt/mgmt) and Meridian's four shared
+// v1.18.0 (which registers itself as mgmt/mgmt) and Meridian's four shared
 // eu-central clusters that Kyverno is placed on, registered as SveltosClusters
 // with Meridian's region, class and department labels. --join registers one
 // more, eu-central-prod3 unless named, the way a new cluster joins.
@@ -23,12 +23,12 @@ import { parseDocs } from "../../scripts/lib/proof-common.mjs";
 import { manifestImages, preloadSveltosImages, withAddonController, writeDocuments } from "../../scripts/lib/per-cluster-fleet.mjs";
 
 const W = process.env.MERIDIAN_SLICE_DIR ?? join(tmpdir(), "sveltos-meridian-slice");
-const VERSION = "v1.16.0";
+const VERSION = "v1.18.0";
 const MANIFEST_URL = `https://raw.githubusercontent.com/projectsveltos/sveltos/${VERSION}/manifest/manifest.yaml`;
-const MANIFEST_SHA = "5381af32cf8d0ee7c9cf2d86f17d30826ae1344b9a65208fb614f94fd55fc303";
-// Sveltos v1.16.1: v1.16.0's manifest with the addon controller's security
-// fix, as its Helm chart installs it (see withAddonController).
-const ADDON_CONTROLLER = "docker.io/projectsveltos/addon-controller:v1.16.1";
+const MANIFEST_SHA = "b168d0c0e11afe289341f6f8c7dfc34458c504dd4fd17eb6bf5583d02d6629d3";
+// The manifest's own addon controller. A patch release of the addon
+// controller alone, as v1.16.1 was, goes here (see withAddonController).
+const ADDON_CONTROLLER = `docker.io/projectsveltos/addon-controller:${VERSION}`;
 const MGMT = "mer-mgmt";
 const WORKLOADS = ["test1", "uat1", "prod1", "prod2"].map((n) => ({
   kind: `mer-${n}`,

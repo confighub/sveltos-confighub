@@ -146,7 +146,7 @@ handover, the gates, live status and each piece of outage 3 were last checked:
 | ConfigHub (hub.confighub.com) | server v0.9.5. The hosted server moves on: you get the version it runs |
 | `cub` | v0.9.0. v0.8.13 or newer is needed, for service accounts |
 | `cub sveltos` (this repository) | v0.15.0 or newer: from v0.15.0, Sveltos pulls releases as a service account |
-| Sveltos | v1.16.1, installed by the fleet script: v1.16.0 with the addon controller's security fix, as Sveltos's Helm chart installs it. Outage 3 was measured on v1.16.0 |
+| Sveltos | v1.16.1, installed by the fleet script: v1.16.0 with the addon controller's security fix, as Sveltos's Helm chart installs it. Outage 3 was run on v1.16.0 and measured again on v1.16.1. The demo stays on v1.16.1 though the examples install v1.18.0: from v1.17.0, a rebuilt cluster that Sveltos saw go down gets its deliveries back, so outage 3 would depend on how long the repave takes ([the log](proof/repave-v1.18.0-2026-12-08.log)) |
 | kind | v0.31.0 with Kubernetes v1.35.0 nodes. Before v0.31, kind does not enforce NetworkPolicy, and outage 2 needs it |
 | Claude Code | 2.1.285, model `claude-opus-5-5` |
 | Helm, which renders the charts | v4.1.4 |

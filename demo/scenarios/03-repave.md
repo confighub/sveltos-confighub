@@ -44,9 +44,17 @@ the outage, about an hour with the agents and the approvals. Sveltos v1.16.1
 still treats a rebuilt cluster this way: on kind, a cluster rebuilt and
 registered again got nothing for five minutes while its summary read
 Provisioned, and the redeploy mark delivered to it within five seconds
-([the log](../proof/repave-v1.16.1-2026-12-08.log)). Why is an open question
-for the Sveltos maintainers, with no issue open for it upstream yet; if
-their answer changes it, this page will say so.
+([the log](../proof/repave-v1.16.1-2026-12-08.log)). Since v1.17.0, which reconciles
+a cluster again when its connection comes back, Sveltos delivers everything
+again to a cluster it saw go down first: on v1.18.0, a
+cluster left down until Sveltos marked it so, after 170 seconds, got its
+deliveries back within 15 seconds of reading Healthy again. Rebuilt and registered again
+within a minute, it still got nothing; on v1.16.1, even a cluster Sveltos saw
+go down got nothing ([the log](../proof/repave-v1.18.0-2026-12-08.log)). The
+demo installs v1.16.1, so the outage does not depend on how long the repave
+takes. Why a rebuilt cluster is not seen as new is an open question for the
+Sveltos maintainers, with no issue open for it upstream yet; if their answer
+changes it, this page will say so.
 
 ```bash
 source demo/env.sh

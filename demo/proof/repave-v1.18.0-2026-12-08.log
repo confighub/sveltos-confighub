@@ -1,0 +1,267 @@
+# Sveltos v1.18.0 on kind, 8 December 2026: onboarding against ConfigHub, and
+# a cluster rebuilt from nothing (outage 3, demo/scenarios/03-repave.md),
+# against the same rebuild on v1.16.1.
+#
+# Part 1, v1.18.0. ConfigHub was real: the org's server and cub, both v0.11.33,
+# with Spaces under the prefix p118, deleted after the run, and cub sveltos
+# v0.16.1 as released. The fleet: examples/onboard/kind-fleet.mjs pinned to
+# Sveltos v1.18.0, a management cluster and three workload clusters. A live
+# profile, podinfo, installed the podinfo chart (6.9.2, replicaCount 2,
+# syncMode Continuous) through Helm on prod-eu and prod-us, the clusters
+# labelled env=prod. The fleet was exported, then cub sveltos apply,
+# apply.sh, handover.sh (nothing changed by hand, so the compare passes), and
+# cub sveltos status. Right after the handover, status calls release 2 too new
+# to judge; run again at 22:39:41, it read Synced and Healthy, release 2
+# applied, on both clusters (not in this log).
+#
+# Then prod-us was rebuilt twice. Each time kind deleted it and created it
+# again, empty, under the same name, so at the same address
+# (https://ob-prod-us-control-plane:6443), and the fleet script registered it
+# again: a token from the new cluster and the new cluster's CA in its
+# kubeconfig Secret. A new kube-system UID shows the cluster is new.
+#
+# Quick rebuild (22:32): registered again 47 seconds after the delete, before
+# Sveltos marked the cluster down. For five minutes Sveltos delivered nothing,
+# and the ClusterSummary still read Provisioned with its last apply from
+# before. The loop printed only if it found pods; the state under that heading
+# is the state after the five minutes. Five seconds after the redeploy mark,
+# set by hand, podinfo's pods were there. The summary then read Failed: its
+# health check ran before the pods were available, and passed on the retry
+# (Provisioned at 22:39:36, read separately). As on v1.16.1
+# (repave-v1.16.1-2026-12-08.log).
+#
+# Part 2, v1.18.0, slow rebuild (22:40): prod-us stayed deleted until Sveltos
+# marked its SveltosCluster Down, 170 seconds after the delete (three failed
+# connection checks, consecutiveFailureThreshold 3), with a ClusterUnreachable
+# event. Rebuilt and registered again, it read Healthy again by 22:44:00,
+# with a ClusterRecovered event. Sveltos applied podinfo-prod-us at 22:44:06,
+# with no mark, and the loop's first look, at about 22:44:15, found
+# podinfo's pods on the cluster. Sveltos v1.17.0's release notes say a
+# SveltosCluster whose connection is down is skipped and reconciled again
+# when it is back; this is that. The summary read Failed after a health
+# check that ran before the pods were available, and Provisioned on the
+# retry, at 22:45:17 (read separately).
+# The events have no lastTimestamp, which kubectl prints as null.
+#
+# Part 3, v1.16.1, the same slow rebuild, without ConfigHub: the fleet from
+# examples/onboard/kind-fleet.mjs as it was before v1.18.0 (v1.16.0's
+# manifest with addon-controller v1.16.1), and two profiles on env=prod,
+# podinfo through Helm and marker, plain objects from a ConfigMap. Sveltos
+# marked prod-us Down 160 seconds after the delete. Rebuilt and registered
+# again, it was Healthy within 10 seconds, and for five minutes got nothing
+# from either profile.
+#
+# What it shows: since v1.17.0, a rebuilt cluster gets everything again if
+# Sveltos saw it go down first, which took under three minutes here. One
+# rebuilt and registered again sooner still gets nothing until it is asked
+# for, as on v1.16.1, where even a cluster Sveltos saw go down got nothing.
+#
+
+=================== Part 1: v1.18.0, onboarding and the quick rebuild
+
+
+##### versions  [22:30:09]
+  Version:    v0.11.33
+cub sveltos 0.16.1 (28762f7100a9cbe380c20d8cd762df2395fb3392, 2026-12-08T22:10:50Z)
+access-manager docker.io/projectsveltos/access-manager:v1.18.0
+addon-controller docker.io/projectsveltos/addon-controller:v1.18.0
+classifier-manager docker.io/projectsveltos/classifier:v1.18.0
+event-manager docker.io/projectsveltos/event-manager:v1.18.0
+hc-manager docker.io/projectsveltos/healthcheck-manager:v1.18.0
+mcp-server docker.io/projectsveltos/mcp-server:v1.18.0
+sc-manager docker.io/projectsveltos/sveltoscluster-manager:v1.18.0
+shard-controller docker.io/projectsveltos/shard-controller:v1.18.0
+sveltos-agent-manager docker.io/projectsveltos/sveltos-agent@sha256:3225d6e0cce7a11090768653bd27d0a6a8c7c4e63dfaffe5d55d30cb5c27d1df
+techsupport-controller docker.io/projectsveltos/techsupport:v1.18.0
+
+##### the live profile podinfo, before ConfigHub  [22:30:10]
+clusterprofile.config.projectsveltos.io/podinfo created
+2 podinfo* summaries Provisioned after 25s
+podinfo on prod-eu: Provisioned, applied 2026-12-08T22:30:20Z
+podinfo on prod-us: Provisioned, applied 2026-12-08T22:30:30Z
+
+##### export the fleet, plan and apply  [22:30:30]
+  MGMT_CONTEXT=<kubectl context of your management cluster> bash onboard/apply.sh
+
+Then hand the live profiles over, without reinstalling anything:
+  MGMT_CONTEXT=<same context> bash onboard/handover.sh
+and back again, should you need to, from what handover.sh saved:
+  MGMT_CONTEXT=<same context> bash onboard/rollback.sh
+
+== 1/6 One named Target per cluster, in p118-targets
+mgmt/mgmt: not collected: could not collect: cub k8s collect --kubeconfig: Failed: failed to get server version: Get "https://10.96.0.1:443/version?timeout=32s": dial tcp 10.96.0.1:443: i/o timeout. If the cluster's API server is at an address only the management cluster reaches, put a kubeconfig that reaches it at <dir>/mgmt.kubeconfig and pass --kubeconfigs <dir>
+projectsveltos/prod-eu: facts stored on Target p118-targets/prod-eu
+projectsveltos/prod-us: facts stored on Target p118-targets/prod-us
+projectsveltos/staging-eu: not collected: no Target staging-eu in p118-targets
+Some clusters' facts were not collected; run cub sveltos facts again once they can be reached
+
+== 2/6 One component per profile: a base holding what its charts and policies render to, and a rollout workflow
+
+== 3/6 One variant per cluster, each holding what its base holds
+Created variant space p118-podinfo-prod-eu (ID: 35ff2eaf-ab70-455a-8abb-48f5d1de92ad)
+Created variant space p118-podinfo-prod-us (ID: 9d1840df-3389-4071-b39a-cd2b188e948b)
+
+== 4/6 The management cluster's record: one delivery profile per variant
+
+== 5/6 Release each variant, stage by stage: promote, approve, publish
+
+== 6/6 Point Sveltos at ConfigHub (your management cluster)
+secret/confighub-p118-targets created
+
+Done. Sveltos delivers each variant's release to its cluster within a minute, within seconds on v1.16.0 and later. Watch it with:
+  kubectl get clustersummaries -A
+The delivery profiles of podinfo wait for handover.sh, which steps your live profiles aside first, so no object has two profiles managing it.
+apply.sh exit 0
+p118-podinfo-prod-eu release 2: 1 unit(s)
+p118-podinfo-prod-eu release 1: 0 unit(s)
+p118-podinfo-prod-us release 2: 1 unit(s)
+p118-podinfo-prod-us release 1: 0 unit(s)
+
+##### handover.sh  [22:31:43]
+== what was planned is what is live
+== each variant has a release for its delivery profile to deliver
+== what ConfigHub releases is what Helm installed
+prod-eu podinfo: ConfigHub releases what Helm installed, 2 objects the same
+  (Namespace podinfo is the release's Namespace, which Helm makes outside the manifest)
+prod-us podinfo: ConfigHub releases what Helm installed, 2 objects the same
+  (Namespace podinfo is the release's Namespace, which Helm makes outside the manifest)
+== podinfo
+clusterprofile.config.projectsveltos.io/podinfo patched
+clusterprofile.config.projectsveltos.io "podinfo" deleted
+== the delivery profiles
+clusterprofile.config.projectsveltos.io/podinfo-prod-eu created
+clusterprofile.config.projectsveltos.io/podinfo-prod-us created
+healthcheck.lib.projectsveltos.io/p118-podinfo created
+clusterhealthcheck.lib.projectsveltos.io/p118-podinfo created
+Helm still records release podinfo on prod-eu, prod-us, though ConfigHub manages its objects now, so a helm uninstall there would remove them. Remove the record, which leaves the objects, on each of those clusters: kubectl -n podinfo delete secret -l owner=helm,name=podinfo
+
+Done. Each delivery profile reports Provisioned within a minute:
+  kubectl get clustersummaries -A
+To hand back to the live profiles saved in handover-state/, without reinstalling anything: bash rollback.sh
+handover.sh exit 0
+2 podinfo-prod* summaries Provisioned after 20s
+podinfo-prod-eu on prod-eu: Provisioned, applied 2026-12-08T22:32:19Z
+podinfo-prod-us on prod-us: Provisioned, applied 2026-12-08T22:32:19Z
+clusterprofile.config.projectsveltos.io/podinfo-prod-eu
+clusterprofile.config.projectsveltos.io/podinfo-prod-us
+
+##### cub sveltos status  [22:32:23]
+CLUSTER  SPACE                 RELEASE  SYNC       HEALTH       WRITTEN  MESSAGE
+prod-eu  p118-podinfo-prod-eu  2        OutOfSync  Progressing  yes      release 2, created 2026-12-08T22:31:39Z, is too new to tell from the one before: Sveltos fetches every 1m0s
+prod-us  p118-podinfo-prod-us  2        OutOfSync  Progressing  yes      release 2, created 2026-12-08T22:31:41Z, is too new to tell from the one before: Sveltos fetches every 1m0s
+
+##### repave prod-us: the kind cluster deleted and created again, empty  [22:32:25]
+kube-system uid before: 233f9604-f292-4b4b-b867-dcb0d625ecf8
+Deleted nodes: ["ob-prod-us-control-plane"]
+Have a nice day! 👋
+
+##### registered again (the fleet script writes the new token and CA into the kubeconfig Secret)  [22:32:52]
+[22:33:12] registering prod-eu
+[22:33:12] registering prod-us
+[22:33:12] fleet ready; kubeconfigs in $ONBOARD_DIR
+SveltosCluster prod-us: ready true, Healthy
+kube-system uid after: 7dc5ee4d-1e87-4411-a99e-f74b95be106f
+podinfo-prod-eu on prod-eu: Provisioned, applied 2026-12-08T22:32:19Z
+podinfo-prod-us on prod-us: Provisioned, applied 2026-12-08T22:32:19Z
+
+##### five minutes: does Sveltos v1.18.0 deliver to it again?  [22:33:12]
+no podinfo pods on prod-us after 300s
+podinfo-prod-eu on prod-eu: Provisioned, applied 2026-12-08T22:32:19Z
+podinfo-prod-us on prod-us: Provisioned, applied 2026-12-08T22:32:19Z
+
+##### the redeploy mark set by hand on prod-us's delivery profile  [22:38:14]
+clusterprofile.config.projectsveltos.io/podinfo-prod-us annotated
+podinfo pods on prod-us 5s after the mark: 2
+podinfo-prod-eu on prod-eu: Provisioned, applied 2026-12-08T22:32:19Z
+podinfo-prod-us on prod-us: Failed, applied 2026-12-08T22:38:25Z
+
+##### done  [22:38:34]
+exit 0
+
+=================== Part 2: v1.18.0, the slow rebuild
+
+
+##### before  [22:40:08]
+SveltosCluster prod-us: ready true, Healthy, failures 0
+podinfo-prod-us-sveltos-prod-us: Provisioned, applied 2026-12-08T22:39:36Z, failures 
+podinfo pods: 2
+
+##### prod-us deleted  [22:40:08]
+Deleted nodes: ["ob-prod-us-control-plane"]
+SveltosCluster prod-us is Down 170s after the delete
+SveltosCluster prod-us: ready true, Down, failures 3
+podinfo-prod-us-sveltos-prod-us: Provisioned, applied 2026-12-08T22:39:36Z, failures 
+null ClusterHealthCheck/p118-podinfo ClusterHealthCheck: Cluster Sveltos:projectsveltos/prod-us  
+null ClusterHealthCheck/p118-podinfo ClusterHealthCheck: Cluster Sveltos:projectsveltos/prod-us  
+null ClusterSummary/podinfo-prod-us-sveltos-prod-us FeatureDeployed: Feature: Resources deployed to cluster Sveltos projectsveltos/prod-us
+null ClusterSummary/podinfo-prod-us-sveltos-prod-us FeatureDeployed: Feature: Resources deployed to cluster Sveltos projectsveltos/prod-us
+null ClusterSummary/podinfo-prod-us-sveltos-prod-us FeatureFailed: Feature Resources for cluster Sveltos projectsveltos/prod-us failed: health check 'deployments-podinfo' for feature Resources failed: resource Deployment podinfo/podinfo is not healthy "resource podinfo/podinfo is not healthy: podinfo: 0 of 2 available"
+null ClusterSummary/podinfo-sveltos-prod-us FeatureDeployed: Feature: Helm deployed to cluster Sveltos projectsveltos/prod-us
+null SveltosCluster/prod-us ClusterUnreachable: cluster projectsveltos/prod-us: Get "https://ob-prod-us-control-plane:6443/version?timeout=32s": dial tcp: lookup ob-prod-us-control-plane on 10.96.0.10:53: no such host
+
+##### prod-us created again, empty, and registered again  [22:43:00]
+Thanks for using kind! 😊
+[22:43:45] fleet ready; kubeconfigs in $ONBOARD_DIR
+Healthy again after 20s
+SveltosCluster prod-us: ready true, Healthy, failures 0
+podinfo-prod-us-sveltos-prod-us: Provisioning, applied 2026-12-08T22:39:36Z, failures 
+
+##### five minutes: does Sveltos deliver to it again?  [22:44:00]
+podinfo pods on prod-us after 15s: 2
+SveltosCluster prod-us: ready true, Healthy, failures 0
+podinfo-prod-us-sveltos-prod-us: Failed, applied 2026-12-08T22:44:06Z, failures 1
+null ClusterHealthCheck/p118-podinfo ClusterHealthCheck: Cluster Sveltos:projectsveltos/prod-us  
+null ClusterSummary/podinfo-prod-us-sveltos-prod-us FeatureDeployed: Feature: Resources deployed to cluster Sveltos projectsveltos/prod-us
+null ClusterSummary/podinfo-prod-us-sveltos-prod-us FeatureDeployed: Feature: Resources deployed to cluster Sveltos projectsveltos/prod-us
+null ClusterSummary/podinfo-prod-us-sveltos-prod-us FeatureFailed: Feature Resources for cluster Sveltos projectsveltos/prod-us failed: health check 'deployments-podinfo' for feature Resources failed: resource Deployment podinfo/podinfo is not healthy "resource podinfo/podinfo is not healthy: podinfo: 0 of 2 available"
+null ClusterSummary/podinfo-prod-us-sveltos-prod-us FeatureFailed: Feature Resources for cluster Sveltos projectsveltos/prod-us failed: health check 'deployments-podinfo' for feature Resources failed: resource Deployment podinfo/podinfo is not healthy "resource podinfo/podinfo is not healthy: podinfo: 0 of 2 available"
+null ClusterSummary/podinfo-sveltos-prod-us FeatureDeployed: Feature: Helm deployed to cluster Sveltos projectsveltos/prod-us
+null SveltosCluster/prod-us ClusterRecovered: cluster projectsveltos/prod-us: connection is healthy again
+null SveltosCluster/prod-us ClusterUnreachable: cluster projectsveltos/prod-us: Get "https://ob-prod-us-control-plane:6443/version?timeout=32s": dial tcp: lookup ob-prod-us-control-plane on 10.96.0.10:53: no such host
+
+##### done  [22:44:15]
+exit 0
+
+=================== Part 3: v1.16.1, the slow rebuild
+
+
+##### versions  [22:48:24]
+addon-controller docker.io/projectsveltos/addon-controller:v1.16.1
+sc-manager docker.io/projectsveltos/sveltoscluster-manager:v1.16.0
+
+##### two profiles on env=prod: podinfo through Helm, and marker, plain objects from a ConfigMap  [22:48:25]
+clusterprofile.config.projectsveltos.io/podinfo created
+configmap/marker created
+clusterprofile.config.projectsveltos.io/marker created
+
+##### before  [22:48:45]
+SveltosCluster prod-us: ready true, Healthy, failures 0
+marker-sveltos-prod-us: Resources Provisioned, applied 2026-12-08T22:48:35Z
+podinfo-sveltos-prod-us: Helm Provisioned, applied 2026-12-08T22:48:45Z
+prod-us: podinfo pods 2, configmap/hello
+
+##### prod-us deleted  [22:48:45]
+Deleted nodes: ["ob-prod-us-control-plane"]
+SveltosCluster prod-us is Down 160s after the delete
+SveltosCluster prod-us: ready true, Down, failures 3
+marker-sveltos-prod-us: Resources Provisioned, applied 2026-12-08T22:48:35Z
+podinfo-sveltos-prod-us: Helm Provisioned, applied 2026-12-08T22:48:45Z
+
+##### prod-us created again, empty, and registered again  [22:51:27]
+Thanks for using kind! 😊
+[22:52:15] fleet ready; kubeconfigs in $ONBOARD_DIR
+Healthy again after 10s
+SveltosCluster prod-us: ready true, Healthy, failures 0
+marker-sveltos-prod-us: Resources Provisioned, applied 2026-12-08T22:48:35Z
+podinfo-sveltos-prod-us: Helm Provisioned, applied 2026-12-08T22:48:45Z
+prod-us: podinfo pods 0, no configmap marker/hello
+
+##### five minutes: does Sveltos deliver to it again?  [22:52:20]
+nothing on prod-us after 300s
+SveltosCluster prod-us: ready true, Healthy, failures 0
+marker-sveltos-prod-us: Resources Provisioned, applied 2026-12-08T22:48:35Z
+podinfo-sveltos-prod-us: Helm Provisioned, applied 2026-12-08T22:48:45Z
+prod-us: podinfo pods 0, no configmap marker/hello
+
+##### done  [22:57:43]
+exit 0
