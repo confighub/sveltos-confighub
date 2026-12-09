@@ -177,9 +177,13 @@ const knownCubFlags = new Map([
   ["changeworkflow get", ["space", "o"]],
   ["changeorder create", ["space", "change-workflow", "description", "quiet"]],
   ["changeorder get", ["space", "o"]],
-  ["target create", ["space", "provider", "toolchain", "label", "allow-exists", "quiet"]],
+  // Since cub v0.7.0 a Target takes its slug and no other argument: no
+  // worker, no provider, no toolchain. --permission is how a Target grants a
+  // pulling identity access; the runners grant none, but it is the verb's.
+  ["target create", ["space", "label", "allow-exists", "quiet", "permission"]],
   ["target get", ["space", "o"]],
-  ["unit create", ["space", "target", "upstream-space", "upstream-unit", "label", "change-desc", "quiet"]],
+  // No --target: a unit reaches the Target its Space releases to.
+  ["unit create", ["space", "upstream-space", "upstream-unit", "label", "change-desc", "quiet"]],
   ["unit update", ["space", "patch", "upgrade", "where", "label", "change-desc", "quiet", "o"]],
   ["unit get", ["space", "o"]],
   ["unit list", ["space", "where", "quiet", "o"]],
@@ -188,7 +192,6 @@ const knownCubFlags = new Map([
   // offline fakes of the chapters that have not moved to attestations still
   // walk their old approval path; their live lanes refuse to start.
   ["unit approve", ["space", "where", "revision", "wait", "quiet"]],
-  ["unit set-target", ["space", "quiet"]],
   ["release publish", ["revision", "o"]],
 ]);
 
@@ -210,6 +213,66 @@ export function unknownCubFlag(positionals, flags) {
 // the table with its flags.
 export function knownCubCommand(positionals) {
   return knownCubFlags.has(positionals.slice(0, 2).join(" "));
+}
+
+// cub v0.7.0 took the worker, the provider and the toolchain off a Target,
+// and ConfigHub has since removed workers altogether. Every piece of the old
+// form is refused now, and a fake hub is only worth what it refuses, so each
+// self-test asks its fake for these and expects them refused the way cub
+// refuses them: a worker named positionally is one argument too many, the
+// provider and the toolchain are unknown flags, a unit cannot be pointed at
+// a Target of its own, and unit set-target is no longer a command.
+export function retiredTargetForms(targetHost, unit) {
+  const ref = `${targetHost.space}/retired-form`;
+  return [
+    [
+      ["target", "create", "retired-form", "{}", "a-worker", "--space", targetHost.space, "--quiet"],
+      /accepts at most 1 arg\(s\), received 3/,
+      "a Target created against a worker",
+    ],
+    [
+      ["target", "create", "retired-form", "--space", targetHost.space, "--provider", "OCI"],
+      /unknown flag: --provider/,
+      "a Target given a provider",
+    ],
+    [
+      ["target", "create", "retired-form", "--space", targetHost.space, "--toolchain", "Any"],
+      /unknown flag: --toolchain/,
+      "a Target given a toolchain",
+    ],
+    [
+      ["unit", "create", "--space", targetHost.space, unit, "retired-form.yaml", "--target", ref],
+      /unknown flag: --target/,
+      "a unit created with a Target of its own",
+    ],
+    [
+      ["unit", "set-target", unit, ref, "--space", targetHost.space, "--quiet"],
+      /unknown command/,
+      "unit set-target",
+    ],
+  ];
+}
+
+// The committed receipts were recorded before cub v0.7.0, when each
+// cluster's Target was minted against the catalog's worker as an OCI target,
+// and they record that worker and that provider. A receipt written today
+// records neither. These two names exist only so that the committed receipts
+// still verify: a receipt naming any other worker or provider is refused.
+export const legacyTargetWorker = "server-worker";
+export const legacyTargetProvider = "OCI";
+
+// The Space hosting the cluster Targets, as a receipt records it: the Space
+// alone, or the Space and the legacy worker in a receipt recorded before
+// cub v0.7.0.
+export function recordsTargetHost(recorded, targetHost) {
+  return recorded?.space === targetHost.space
+    && (recorded.worker === undefined || recorded.worker === legacyTargetWorker);
+}
+
+// A cluster Target as a receipt records it carries no provider, or the
+// legacy OCI provider in a receipt recorded before cub v0.7.0.
+export function recordsTargetProvider(target) {
+  return target?.provider === undefined || target.provider === legacyTargetProvider;
 }
 
 // A component is per run, never shared across runs. Recorded Spaces from
@@ -917,25 +980,25 @@ export function governedRecords(deps) {
 
   // ConfigHub's destination model is the Target, so each cluster gets a
   // Target named for it and its variant's Space releases to it. Delivery is
-  // unchanged — the gateway already serves one address per Space — but what
-  // ConfigHub knows changes: which cluster a variant ships to becomes a
+  // unchanged, since the gateway already serves one address per Space, but
+  // what ConfigHub knows changes: which cluster a variant ships to becomes a
   // model-level answer rather than a selector line inside the stored YAML.
-  // A Target needs a BridgeWorker that has announced support for its
-  // ConfigType, workers are space-scoped and live, and this design is
-  // pull-based with no worker per Space, so each cluster's named Target is
-  // minted in the catalog's infrastructure Space against its long-registered
-  // OCI-capable worker. --allow-exists keeps the Target stable across runs:
-  // one cluster, one destination identity. The variant's Space references it
-  // across Spaces the way the shared catalog target always was referenced.
-  // The base Space deliberately gets no Target and no release target, which
-  // is the model saying what the receipts already say: the base reaches no
-  // cluster.
+  // A Target names a destination and grants access to it; it names no
+  // worker, and since cub v0.7.0 it carries no provider or toolchain either.
+  // Each cluster's Target is minted in the catalog's infrastructure Space,
+  // labelled with its cluster. It grants no one anything: Sveltos pulls with
+  // the operator's own token, not a service account's, because each runner's
+  // applyGatewayTokenSecret writes it from cub auth get-token, so the Target
+  // needs no --permission grant. --allow-exists keeps the Target stable across
+  // runs: one cluster, one destination identity. The variant's Space
+  // references it across Spaces the way the shared catalog target always was
+  // referenced. The base Space deliberately gets no Target and no release
+  // target, which is the model saying what the receipts already say: the
+  // base reaches no cluster.
   function establishClusterTarget(context, cluster) {
     cub(context, [
-      "target", "create", cluster, "{}", targetHost.worker,
+      "target", "create", cluster,
       "--space", targetHost.space,
-      "--provider", "OCI",
-      "--toolchain", "Any",
       "--label", `Cluster=${cluster}`,
       "--allow-exists",
       "--quiet",
@@ -947,17 +1010,11 @@ export function governedRecords(deps) {
       Boolean(created?.TargetID),
       `${targetHost.space} did not host the ${cluster} Target`,
     );
-    check(
-      created.ProviderType === "OCI",
-      `the ${cluster} Target must be an OCI target, not ${created.ProviderType}`,
-    );
     return {
       name: cluster,
       host: targetHost.space,
       ref: `${targetHost.space}/${cluster}`,
       id: created.TargetID,
-      provider: created.ProviderType,
-      toolchain: created.ToolchainType,
     };
   }
 
@@ -1333,7 +1390,8 @@ export function governedRecords(deps) {
     // variant create copies a TargetID annotation from the upstream Space,
     // and the base deliberately has none, so this cluster's own destination
     // is established and bound here, next to the departures that make the
-    // record this cluster's own.
+    // record this cluster's own. The Space's release target is the whole
+    // binding: a unit has no Target of its own and ships with its Space.
     const target = establishClusterTarget(policyContext, cluster.cluster);
     cub(policyContext, [
       "space", "update", space,
@@ -1360,10 +1418,6 @@ export function governedRecords(deps) {
       "--label", `Record=${variantRecordLabel}`,
       "--change-desc", `Label ${cluster.cluster}'s clone of the base record`,
       "--quiet",
-    ]);
-    cub(policyContext, [
-      "unit", "set-target", policyUnit, target.ref,
-      "--space", space, "--quiet",
     ]);
     const cloned = cubJson(policyContext, [
       "unit", "get", "--space", space, policyUnit, "-o", "json",
@@ -1412,7 +1466,6 @@ export function governedRecords(deps) {
         host: target.host,
         ref: target.ref,
         id: target.id,
-        provider: target.provider,
       },
     };
   }
@@ -1497,9 +1550,10 @@ export function governedRecords(deps) {
       documents.length === workloadSpaces.length,
       "the management record must hold one bootstrap profile per workload Space",
     );
+    // The unit names no Target: it ships with its Space, whose release
+    // target was just set to the management cluster's.
     cub(policyContext, [
       "unit", "create", "--space", space, policyUnit, manifestPath,
-      "--target", target.ref,
       "--label", `App=${appLabel}`,
       "--label", `Cluster=${plan.management.cluster}`,
       "--label", "Role=management",
@@ -1534,7 +1588,6 @@ export function governedRecords(deps) {
         host: target.host,
         ref: target.ref,
         id: target.id,
-        provider: target.provider,
       },
     };
   }

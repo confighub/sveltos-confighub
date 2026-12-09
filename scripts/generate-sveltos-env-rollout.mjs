@@ -782,7 +782,7 @@ function selfTestReceiptFill() {
         variants: planned.clusters.map((row) => ({
           cluster: row.cluster,
           space: row.space,
-          target: { name: row.cluster, ref: `${row.space}/${row.cluster}`, provider: "OCI" },
+          target: { name: row.cluster, ref: `${row.space}/${row.cluster}` },
         })),
         changeManagement: {
           workflow: {

@@ -155,12 +155,11 @@ function cohortControllerReadsGatewayLayers(prerequisite) {
     && prerequisite?.addonControllerImageOverridden === false
     && image === `docker.io/projectsveltos/addon-controller:${prerequisite.version}`;
 }
-// A Target needs a BridgeWorker with announced support for its ConfigType, so
-// the cohort's Targets live in the catalog's infrastructure Space. This
-// chapter mints none, but the wiring names the same host the cohort used.
+// The cohort's Targets live in the catalog's infrastructure Space. This
+// chapter mints none, but the wiring names the same host the cohort used. A
+// Target names no worker, so the host is the Space alone.
 const targetHost = {
   space: "bitnami-redis-27-0-0-default-pilot-live-20260705",
-  worker: "server-worker",
 };
 const publishGateAttempts = 30;
 const publishGatePollMs = 2_000;
@@ -1582,7 +1581,7 @@ function buildReceipt({
         resourceClass: "system-configuration",
         filter: topology,
         approvalGate,
-        targetHost: { space: targetHost.space, worker: targetHost.worker },
+        targetHost: { space: targetHost.space },
       },
       advance: {
         evidenceGated: true,
@@ -2421,7 +2420,7 @@ function fixtureReceipt(plan, cohort) {
           triggerIds: [],
         },
         approvalGate,
-        targetHost: { space: targetHost.space, worker: targetHost.worker },
+        targetHost: { space: targetHost.space },
       },
       advance: {
         evidenceGated: true,
