@@ -27,7 +27,7 @@ workers.
 The [onboarding guide](user/onboard-your-sveltos-fleet.md) is the full
 walkthrough.
 
-## Unreleased
+## 0.17.0, 2026-12-09
 
 **`cub sveltos watch` has Sveltos deliver again to a cluster rebuilt under
 the same name** (#148). Sveltos delivers nothing to a cluster deleted,
