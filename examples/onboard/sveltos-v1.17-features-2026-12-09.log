@@ -1,0 +1,88 @@
+# Three things Sveltos v1.17.0 added, measured with Sveltos v1.18.0 on kind
+# (#148, items 1 to 3), on the fleet examples/onboard/kind-fleet.mjs builds,
+# after onboarding a live oauth2-proxy profile on the two env=prod clusters
+# (examples/onboard/chart-secrets-2026-12-09.log, test prefix p90).
+# cub sveltos built from the branch that closes #148, before it was committed.
+#
+# 1. A ClusterHealthCheck naming its clusters by clusterRefs.
+# 2. driftHistory on a ClusterSummary feature, read by cub sveltos status.
+# 3. A profile's healthMonitoring.
+#
+# The first look at the clusterRefs check read status fields by the wrong
+# names (matchingClusterRefs, clusterConditions) and printed nothing; the
+# fields are matchingClusters and clusterCondition, read again below.
+# Run by hand; the p90 Spaces and the kind clusters were deleted afterwards.
+
+##### item 2, drift: oauth2-proxy-prod-eu to ContinuousWithDriftDetection  [10:57:24]
+clusterprofile.config.projectsveltos.io/oauth2-proxy-prod-eu patched
+  Resources Provisioned lastAppliedTime 2026-12-09T10:57:34Z driftHistory null
+deployment.apps/drift-detection-manager
+
+##### scale the Deployment on prod-eu by hand to 3  [10:57:59]
+deployment.apps/oauth2-proxy scaled
+replicas back to 1 after 10s
+replicas now 1
+  Resources Provisioned lastAppliedTime 2026-12-09T10:58:14Z driftHistory {"lastDetectedTime": "2026-12-09T10:58:03Z", "resources": [{"detectedTime": "2026-12-09T10:58:03Z", "group": "apps", "kind": "Deployment", "name": "oauth2-proxy", "namespace": "oauth2-proxy"}]}
+
+##### status --dry-run (this branch)  [10:58:19]
+CLUSTER  SPACE                     RELEASE  SYNC    HEALTH   WRITTEN  MESSAGE
+prod-eu  p90-oauth2-proxy-prod-eu  2        Synced  Healthy  dry run  release 2 applied; Sveltos last put back a change made on the cluster at 2026-12-09T10:58:03Z: Deployment oauth2-proxy/oauth2-proxy
+prod-us  p90-oauth2-proxy-prod-us  2        Synced  Healthy  dry run  release 2 applied
+
+##### item 1, ClusterHealthCheck clusterRefs
+# The live profile was planned as if it named its clusters by clusterRefs;
+# for a live profile the plan takes the clusters Sveltos matched, prod-eu
+# and prod-us. apply wrote both health files, and apply.sh's health_file
+# picked the clusterRefs one on v1.18.0:
+health_file picks: management/oauth2-proxy-health-refs.yaml
+kind: ClusterHealthCheck
+metadata:
+  name: p90-oauth2-proxy
+  labels:
+    sveltos.confighub.com/profile: oauth2-proxy
+spec:
+  clusterRefs:
+    - apiVersion: lib.projectsveltos.io/v1beta1
+      kind: SveltosCluster
+      namespace: projectsveltos
+      name: prod-eu
+    - apiVersion: lib.projectsveltos.io/v1beta1
+      kind: SveltosCluster
+      namespace: projectsveltos
+      name: prod-us
+  livenessChecks:
+    - name: workloads
+      type: HealthCheck
+      livenessSourceRef:
+# applied, and read 45 seconds later:
+spec: refs ['prod-eu', 'prod-us'] selector None
+matchingClusters ['prod-eu', 'prod-us']
+  prod-eu Provisioned [('HealthCheck:workloads', 'True')]
+  prod-us Provisioned [('HealthCheck:workloads', 'True')]
+
+##### item 3, healthMonitoring on oauth2-proxy-prod-us  [10:59:14]
+clusterprofile.config.projectsveltos.io/oauth2-proxy-prod-us patched
+new on the management cluster:
+clusterhealthcheck.lib.projectsveltos.io/hm-ba600d536c7f
+healthcheck.lib.projectsveltos.io/hm-ba600d536c7f
+  projectsveltos/sveltos--hm-ba600d536c7f--prod-us cluster prod-us healthCheck hm-ba600d536c7f []
+  projectsveltos/sveltos--p90-oauth2-proxy--prod-eu cluster prod-eu healthCheck p90-oauth2-proxy [('?', 'Healthy')]
+  projectsveltos/sveltos--p90-oauth2-proxy--prod-us cluster prod-us healthCheck p90-oauth2-proxy [('?', 'Healthy')]
+  hm-ba600d536c7f refs ['prod-us'] selector {}
+
+##### status --dry-run with healthMonitoring on  [11:00:15]
+CLUSTER  SPACE                     RELEASE  SYNC    HEALTH   WRITTEN  MESSAGE
+prod-eu  p90-oauth2-proxy-prod-eu  2        Synced  Healthy  dry run  release 2 applied; Sveltos last put back a change made on the cluster at 2026-12-09T10:58:03Z: Deployment oauth2-proxy/oauth2-proxy
+prod-us  p90-oauth2-proxy-prod-us  2        Synced  Healthy  dry run  release 2 applied
+
+##### done  [11:00:16]
+
+# The healthMonitoring HealthCheck selects Deployments, StatefulSets and
+# others labelled projectsveltos.io/reason, with a 231-line script whose
+# evaluate() lists only unhealthy objects. The oauth2-proxy Deployment on
+# prod-us carries projectsveltos.io/reason: Resources, so it is selected.
+# Read again at 11:02:45: resourceStatuses null, condition
+# HealthCheck:deployed-resources True. The ClusterHealthCheck has no owner;
+# its one label is projectsveltos.io/health-monitoring-clustersummary-uid.
+# cub sveltos status finds the checks apply writes by their label
+# sveltos.confighub.com/profile, and does not read these.

@@ -283,7 +283,57 @@ func liveStatus(profile string, summary map[string]any, releases []release, chec
 			s.Message += "; this delivery profile has no health checks, so Sveltos does not wait for its workloads"
 		}
 	}
+	if d := lastDrift(features); d != "" {
+		s.Message = clip(s.Message + "; " + d)
+	}
 	return s, running
+}
+
+// lastDrift is what Sveltos v1.17.0 and later last put back on the cluster,
+// for a profile with syncMode ContinuousWithDriftDetection: when, and which
+// objects, from each feature's driftHistory. Earlier releases report none.
+func lastDrift(features []any) string {
+	var when time.Time
+	var objects []string
+	truncated := false
+	for _, f := range features {
+		h := obj(obj(f)["driftHistory"])
+		t, err := time.Parse(time.RFC3339, str(h["lastDetectedTime"]))
+		if err != nil {
+			continue
+		}
+		if t.After(when) {
+			when = t
+		}
+		truncated = truncated || h["truncated"] == true
+		for _, r := range list(h["resources"]) {
+			r := obj(r)
+			name := str(r["name"])
+			if ns := str(r["namespace"]); ns != "" {
+				name = ns + "/" + name
+			}
+			if release := str(r["helmReleaseName"]); release != "" {
+				name += " (Helm release " + release + ")"
+			}
+			objects = append(objects, str(r["kind"])+" "+name)
+		}
+	}
+	if when.IsZero() {
+		return ""
+	}
+	const most = 5
+	shown := objects
+	if len(shown) > most {
+		shown = shown[:most]
+	}
+	text := fmt.Sprintf("Sveltos last put back a change made on the cluster at %s", when.UTC().Format(time.RFC3339))
+	if len(shown) > 0 {
+		text += ": " + strings.Join(shown, ", ")
+	}
+	if more := len(objects) - len(shown); more > 0 || truncated {
+		text += ", and more"
+	}
+	return text
 }
 
 // settleSlack is how long after a fetch Sveltos is given to start applying

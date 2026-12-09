@@ -761,6 +761,20 @@ map again since live status moved:
   Sveltos can report one while a rollout's pods are still starting, and then
   tries again.
 
+**Changes made on a cluster and put back.** A delivery profile keeps its
+source profile's `syncMode`. With `ContinuousWithDriftDetection`, Sveltos
+v1.17.0 and later record what they last put back, and the message names
+it after what it says of the release:
+
+```text
+release 2 applied; Sveltos last put back a change made on the cluster at 2026-12-09T10:58:03Z: Deployment oauth2-proxy/oauth2-proxy
+```
+
+It names five objects at most, then says "and more". Measured on kind with
+Sveltos v1.18.0: a Deployment scaled by hand from 1 to 3 was back at 1
+within 10 seconds, and `status` named it. An earlier Sveltos records no such
+history, and the message says nothing of drift.
+
 **Which release a cluster runs is worked out from times.** Sveltos does not
 report which release it fetched. So `status` takes the latest release created
 before Sveltos last applied the delivery profile. Two releases created close

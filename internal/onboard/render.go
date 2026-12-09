@@ -401,7 +401,8 @@ func ApplyScript(plan *Plan) string {
 		"# With PROPOSE_ONLY, only those whose variant has a release; the others",
 		"# follow on the run after their release is approved.",
 		"deliver() {",
-		`  local file=management/$1.yaml health=management/$1-health.yaml s; shift`,
+		`  local file=management/$1.yaml health s; shift`,
+		`  health=$(health_file "management/$1-health.yaml")`,
 		`  if [ -z "${PROPOSE_ONLY:-}" ]; then`,
 		`    k apply -f "$file"`,
 		"  else",
@@ -440,6 +441,7 @@ func ApplyScript(plan *Plan) string {
 		`  [ -f "$1" ] || return 0`,
 		`  k apply -f "$1" || echo "Sveltos's ClusterHealthCheck is not installed here, so health is checked only when Sveltos deploys"`,
 		"}",
+		healthFileHelper,
 		recordHelpers,
 		"",
 		`step "0/6 Check before changing anything"`,
@@ -568,9 +570,10 @@ func ApplyScript(plan *Plan) string {
 			}
 			if len(b.Health) > 0 {
 				unit := healthUnit(b.Profile)
-				L = append(L, line("cub", "unit", "create", "--space", m.Space, unit, "management/"+b.Profile+"-health.yaml", "--change-desc", fmt.Sprintf("The continuous health check for the %s profile's clusters", b.Profile), "--allow-exists", "--quiet"))
+				why := fmt.Sprintf("The continuous health check for the %s profile's clusters", b.Profile)
+				L = append(L, line("cub", "unit", "create", "--space", m.Space, unit)+" "+healthArg(b.Profile)+" "+line("--change-desc", why, "--allow-exists", "--quiet"))
 				if m.Root == nil {
-					L = append(L, line("cub", "unit", "update", "--space", m.Space, unit, "management/"+b.Profile+"-health.yaml", "--change-desc", fmt.Sprintf("The continuous health check for the %s profile's clusters", b.Profile), "--quiet"))
+					L = append(L, line("cub", "unit", "update", "--space", m.Space, unit)+" "+healthArg(b.Profile)+" "+line("--change-desc", why, "--quiet"))
 				}
 			}
 		}
@@ -748,6 +751,7 @@ func HandoverScript(plan *Plan) string {
 		`fail() { echo "handover.sh: $*" >&2; exit 1; }`,
 		foundHelper,
 		`watch_health() { [ -f "$1" ] || return 0; k apply -f "$1" || echo "Sveltos's ClusterHealthCheck is not installed here, so health is checked only when Sveltos deploys"; }`,
+		healthFileHelper,
 		`again="export again, then plan and apply again"`,
 		"# unchanged <profile> <uid> <generation>: the profile is as exported, or gone.",
 		"# A run of this script that stopped after setting LeavePolicies leaves it",
@@ -922,7 +926,7 @@ func HandoverScript(plan *Plan) string {
 		if m := plan.Management; m != nil {
 			for _, b := range m.ByProfile {
 				if b.Profile == p.Name && len(b.Health) > 0 {
-					L = append(L, line("watch_health", "management/"+p.Name+"-health.yaml"))
+					L = append(L, "watch_health "+healthArg(p.Name))
 				}
 			}
 		}
@@ -945,16 +949,17 @@ func HandoverScript(plan *Plan) string {
 	}
 	if m := plan.Management; m != nil && m.Root != nil {
 		L = append(L, "", "echo "+q("== the management record, delivered from ConfigHub from now on"))
+		// file is a shell word, quoted already.
 		unit := func(name, file, why string) {
 			L = append(L,
-				line("cub", "unit", "create", "--space", m.Space, name, file, "--change-desc", why, "--allow-exists", "--quiet"),
-				line("cub", "unit", "update", "--space", m.Space, name, file, "--change-desc", why, "--quiet"))
+				line("cub", "unit", "create", "--space", m.Space, name)+" "+file+" "+line("--change-desc", why, "--allow-exists", "--quiet"),
+				line("cub", "unit", "update", "--space", m.Space, name)+" "+file+" "+line("--change-desc", why, "--quiet"))
 		}
 		for _, p := range live {
-			unit("delivery-"+Slug(p.Name), "management/"+p.Name+".yaml", fmt.Sprintf("The delivery profiles for every %s variant", p.Name))
+			unit("delivery-"+Slug(p.Name), q("management/"+p.Name+".yaml"), fmt.Sprintf("The delivery profiles for every %s variant", p.Name))
 			for _, b := range m.ByProfile {
 				if b.Profile == p.Name && len(b.Health) > 0 {
-					unit(healthUnit(p.Name), "management/"+p.Name+"-health.yaml", fmt.Sprintf("The continuous health check for the %s profile's clusters", p.Name))
+					unit(healthUnit(p.Name), healthArg(p.Name), fmt.Sprintf("The continuous health check for the %s profile's clusters", p.Name))
 				}
 			}
 		}
@@ -1141,6 +1146,35 @@ var stateHelpers = []string{
 // handover.sh and rollback.sh decide what to delete and apply by what is there,
 // so a read that fails (an API server out of reach) stops them, rather than
 // reading as gone.
+// healthFileHelper is health_file, which picks a profile's health check by
+// the Sveltos the management cluster runs.
+var healthFileHelper = strings.Join([]string{
+	"# health_file <file>: the profile's health check to apply. Sveltos v1.17.0",
+	"# and later name a ClusterHealthCheck's clusters by clusterRefs, so a profile",
+	"# that names its clusters is checked on those alone, from <file>'s -refs.yaml",
+	"# sibling. An older Sveltos has no such field, and checks every cluster.",
+	"health_file() {",
+	`  local refs=${1%.yaml}-refs.yaml v`,
+	`  v=$(k get deployment addon-controller -n projectsveltos -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null) || v=`,
+	`  v=${v##*:}`,
+	fmt.Sprintf(`  if [ -f "$refs" ] && [ "$(printf '%%s\n' %[1]s "$v" | sort -V | head -1)" = %[1]s ]; then echo "$refs"; else echo "$1"; fi`, healthByRefsSveltos),
+	"}",
+}, "\n")
+
+// healthByRefsSveltos is the first Sveltos whose ClusterHealthCheck has
+// clusterRefs.
+const healthByRefsSveltos = "v1.17.0"
+
+// healthArg is the shell word for a profile's health check file, picked by
+// health_file.
+func healthArg(profile string) string {
+	return `"$(health_file ` + q("management/"+profile+"-health.yaml") + `)"`
+}
+
+// healthByRefsFile is where apply writes the health check that names the
+// clusters by clusterRefs.
+func healthByRefsFile(profile string) string { return "management/" + profile + "-health-refs.yaml" }
+
 const foundHelper = `# found <kubectl get arguments>: whether the object is there. A read that fails
 # for any other reason stops the script.
 found() {
@@ -1199,7 +1233,7 @@ var recordFunctions = []string{
 	"  done",
 	`  [ -s "$file" ] || return 0`,
 	`  record_unit "$delivery" "$file" "The delivery profiles for each $p variant with a release"`,
-	`  [ "$health" = - ] || record_unit "$health" "management/$p-health.yaml" "The continuous health check for the $p profile's clusters"`,
+	`  [ "$health" = - ] || record_unit "$health" "$(health_file "management/$p-health.yaml")" "The continuous health check for the $p profile's clusters"`,
 	"  recorded=1",
 	"}",
 	"# record_unit <unit> <file> <reason>: the unit in the management record, made",

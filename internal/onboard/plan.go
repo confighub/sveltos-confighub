@@ -205,6 +205,9 @@ type DeliverySet struct {
 	// Health is the profile's continuous health check: a HealthCheck and the
 	// ClusterHealthCheck that runs it on the profile's clusters.
 	Health []*yaml.Node
+	// HealthByRefs is the same for Sveltos v1.17.0 and later, naming the
+	// clusters of a profile that names its clusters; nil otherwise.
+	HealthByRefs []*yaml.Node
 }
 
 // Management is the management cluster's record.
@@ -1061,6 +1064,7 @@ func PlanFleet(docs []Doc, opts Options) (*Plan, error) {
 				set.Spaces = append(set.Spaces, v.Space)
 			}
 			set.Health = continuousHealth(p)
+			set.HealthByRefs = healthByRefs(p, set.Health)
 			m.ByProfile = append(m.ByProfile, set)
 		}
 		if opts.ManagementRelease {
