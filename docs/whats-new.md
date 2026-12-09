@@ -16,7 +16,8 @@ prod runs what staging ran. Version 0.14 records live status on the Release,
 where ConfigHub v0.8.2 and newer read it, and 0.14.1 works with October's
 `cub`: Helm renders the charts, and the kubectl context is `--kube-context`.
 Version 0.15 has Sveltos pull as a service account, as ConfigHub removes
-workers.
+workers. Version 0.18 keeps the values of the Secrets a chart renders out of
+ConfigHub.
 
 - **Before 0.5,** it held each Sveltos ClusterProfile, so a chart's settings
   were a Helm values string.
@@ -27,7 +28,7 @@ workers.
 The [onboarding guide](user/onboard-your-sveltos-fleet.md) is the full
 walkthrough.
 
-## Unreleased
+## 0.18.0, 2026-12-09
 
 **ConfigHub holds no Secret value** (#90). A chart that renders a Secret no
 longer puts it in its unit. The unit holds the rest of the chart, and the
