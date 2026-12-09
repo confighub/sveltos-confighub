@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -391,5 +392,75 @@ func TestContinuousHealth(t *testing.T) {
 	}
 	if continuousHealth(Profile{Name: "policies", Units: []Unit{{Objects: []Object{{Kind: "ConfigMap", APIVersion: "v1", Name: "x"}}}}}) != nil {
 		t.Errorf("a profile that delivers no workloads has nothing to watch")
+	}
+	// On Sveltos v1.17.0 and later, the same check names the profile's
+	// clusters by clusterRefs instead, once each.
+	ref := ClusterRef{APIVersion: "lib.projectsveltos.io/v1beta1", Kind: "SveltosCluster", Namespace: "projectsveltos", Name: "a"}
+	byRefs := Profile{Name: "kyverno", Component: "mer-kyverno", Units: units, Variants: []Variant{{ClusterRef: ref}, {ClusterRef: ref}}}
+	refs := healthByRefs(byRefs, continuousHealth(byRefs))
+	out, _ = EncodeYAML(refs[0], refs[1])
+	if len(refs) != 2 || strings.Contains(string(out), "clusterSelector") || strings.Count(string(out), "name: a\n") != 1 ||
+		!strings.Contains(string(out), "clusterRefs:") || !strings.Contains(string(out), "kind: SveltosCluster") || !strings.Contains(string(out), "namespace: projectsveltos") {
+		t.Errorf("the ClusterHealthCheck names the profile's one cluster:\n%s", out)
+	}
+	if out, _ := EncodeYAML(docs[1]); !strings.Contains(string(out), "clusterSelector") {
+		t.Errorf("and the check it was made from is left as it was:\n%s", out)
+	}
+	if healthByRefs(Profile{Clusters: map[string]any{"matchLabels": map[string]any{"env": "prod"}}, Units: units}, docs) != nil {
+		t.Errorf("a profile that selects its clusters keeps its selector")
+	}
+}
+
+// From Sveltos v1.17.0, a feature's driftHistory says when Sveltos last put
+// back a change made on the cluster, and to which objects; the reading names
+// them after what it says of the release.
+func TestLiveStatusNamesDrift(t *testing.T) {
+	two := []release{{num: 1, digest: "sha256:one", createdAt: earlier}, {num: 2, digest: "sha256:two", createdAt: published}}
+	f := feature("Provisioned", later, "")
+	f["driftHistory"] = map[string]any{
+		"lastDetectedTime": later.Add(time.Hour).Format(time.RFC3339),
+		"resources": []any{
+			map[string]any{"kind": "Deployment", "namespace": "web", "name": "web", "detectedTime": later.Add(time.Hour).Format(time.RFC3339)},
+			map[string]any{"kind": "ClusterRole", "name": "viewer", "detectedTime": later.Add(time.Hour).Format(time.RFC3339)},
+		},
+	}
+	s, _ := liveStatus("p", summary(f), two, true, 90*time.Second, later.Add(2*time.Hour))
+	if s.Sync != "Synced" || s.Message != "release 2 applied; Sveltos last put back a change made on the cluster at 2026-09-28T11:01:30Z: Deployment web/web, ClusterRole viewer" {
+		t.Errorf("the drift Sveltos put back is named: %+v", s)
+	}
+	var many []any
+	for i := 0; i < 7; i++ {
+		many = append(many, map[string]any{"kind": "ConfigMap", "namespace": "n", "name": fmt.Sprint("c", i), "detectedTime": later.Format(time.RFC3339)})
+	}
+	f["driftHistory"] = map[string]any{"lastDetectedTime": later.Format(time.RFC3339), "resources": many}
+	if s, _ := liveStatus("p", summary(f), two, true, 90*time.Second, later.Add(2*time.Hour)); strings.Count(s.Message, "ConfigMap n/c") != 5 || !strings.HasSuffix(s.Message, "ConfigMap n/c4, and more") {
+		t.Errorf("five objects at most, then and more: %q", s.Message)
+	}
+	f["driftHistory"] = map[string]any{"lastDetectedTime": later.Format(time.RFC3339), "resources": many[:1], "truncated": true}
+	if s, _ := liveStatus("p", summary(f), two, true, 90*time.Second, later.Add(2*time.Hour)); !strings.HasSuffix(s.Message, ": ConfigMap n/c0, and more") {
+		t.Errorf("a history Sveltos cut short says so: %q", s.Message)
+	}
+	// The history keeps earlier changes, and two features keep their own:
+	// only what was put back last is named, once, at its time.
+	old, recent := later.Format(time.RFC3339), later.Add(time.Hour).Format(time.RFC3339)
+	resources := feature("Provisioned", later, "")
+	resources["driftHistory"] = map[string]any{"lastDetectedTime": recent, "truncated": true, "resources": []any{
+		map[string]any{"kind": "ConfigMap", "namespace": "n", "name": "old", "detectedTime": old},
+		map[string]any{"kind": "Deployment", "namespace": "web", "name": "web", "detectedTime": recent},
+	}}
+	helm := feature("Provisioned", later, "")
+	helm["featureID"] = "Helm"
+	helm["driftHistory"] = map[string]any{"lastDetectedTime": recent, "resources": []any{
+		map[string]any{"kind": "Deployment", "namespace": "web", "name": "web", "detectedTime": recent},
+		map[string]any{"kind": "Service", "namespace": "web", "name": "web", "helmReleaseName": "web", "detectedTime": recent},
+		map[string]any{"name": "nameless", "detectedTime": recent},
+	}}
+	stale := feature("Provisioned", later, "")
+	stale["driftHistory"] = map[string]any{"lastDetectedTime": old, "truncated": true, "resources": []any{map[string]any{"kind": "Secret", "namespace": "n", "name": "s"}}}
+	if s, _ := liveStatus("p", summary(resources, helm, stale), two, true, 90*time.Second, later.Add(2*time.Hour)); !strings.HasSuffix(s.Message, "at 2026-09-28T11:01:30Z: Deployment web/web, Service web/web (Helm release web), nameless, and more") {
+		t.Errorf("what was put back last, once: %q", s.Message)
+	}
+	if s, _ := liveStatus("p", summary(feature("Provisioned", later, "")), two, true, 90*time.Second, later.Add(2*time.Hour)); strings.Contains(s.Message, "put back") {
+		t.Errorf("no drift, nothing said: %q", s.Message)
 	}
 }

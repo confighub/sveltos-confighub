@@ -156,7 +156,8 @@ awaits() { [ -z "$waiting" ] || [ "$waitfor" != approval ] || echo "$1 waits for
 # With PROPOSE_ONLY, only those whose variant has a release; the others
 # follow on the run after their release is approved.
 deliver() {
-  local file=management/$1.yaml health=management/$1-health.yaml s; shift
+  local p=$1 file=management/$1.yaml health s; shift
+  health=$(health_file "management/$p-health.yaml")
   if [ -z "${PROPOSE_ONLY:-}" ]; then
     k apply -f "$file"
   else
@@ -194,6 +195,16 @@ redeploy() {
 watch_health() {
   [ -f "$1" ] || return 0
   k apply -f "$1" || echo "Sveltos's ClusterHealthCheck is not installed here, so health is checked only when Sveltos deploys"
+}
+# health_file <file>: the profile's health check to apply. Sveltos v1.17.0
+# and later name a ClusterHealthCheck's clusters by clusterRefs, so a profile
+# that names its clusters is checked on those alone, from <file>'s -refs.yaml
+# sibling. An older Sveltos has no such field, and checks every cluster.
+health_file() {
+  local refs=${1%.yaml}-refs.yaml v
+  v=$(k get deployment addon-controller -n projectsveltos -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null) || v=
+  v=${v%@*}; v=${v##*:}
+  if [ -f "$refs" ] && [ "$(printf '%s\n' v1.17.0 "$v" | sort -V | head -1)" = v1.17.0 ]; then echo "$refs"; else echo "$1"; fi
 }
 
 step "0/6 Check before changing anything"
@@ -283,12 +294,12 @@ cub space create sveltos-management --component sveltos-management --allow-exist
 cub space update sveltos-management --release-target sveltos-targets/mgmt --quiet
 cub unit create --space sveltos-management delivery-ingress-nginx management/ingress-nginx.yaml --change-desc 'The profiles that deliver each ingress-nginx variant'\''s releases to its cluster' --allow-exists --quiet
 cub unit update --space sveltos-management delivery-ingress-nginx management/ingress-nginx.yaml --change-desc 'The delivery profiles for every ingress-nginx variant this plan holds' --quiet
-cub unit create --space sveltos-management health-ingress-nginx management/ingress-nginx-health.yaml --change-desc 'The continuous health check for the ingress-nginx profile'\''s clusters' --allow-exists --quiet
-cub unit update --space sveltos-management health-ingress-nginx management/ingress-nginx-health.yaml --change-desc 'The continuous health check for the ingress-nginx profile'\''s clusters' --quiet
+cub unit create --space sveltos-management health-ingress-nginx "$(health_file management/ingress-nginx-health.yaml)" --change-desc 'The continuous health check for the ingress-nginx profile'\''s clusters' --allow-exists --quiet
+cub unit update --space sveltos-management health-ingress-nginx "$(health_file management/ingress-nginx-health.yaml)" --change-desc 'The continuous health check for the ingress-nginx profile'\''s clusters' --quiet
 cub unit create --space sveltos-management delivery-kyverno management/kyverno.yaml --change-desc 'The profiles that deliver each kyverno variant'\''s releases to its cluster' --allow-exists --quiet
 cub unit update --space sveltos-management delivery-kyverno management/kyverno.yaml --change-desc 'The delivery profiles for every kyverno variant this plan holds' --quiet
-cub unit create --space sveltos-management health-kyverno management/kyverno-health.yaml --change-desc 'The continuous health check for the kyverno profile'\''s clusters' --allow-exists --quiet
-cub unit update --space sveltos-management health-kyverno management/kyverno-health.yaml --change-desc 'The continuous health check for the kyverno profile'\''s clusters' --quiet
+cub unit create --space sveltos-management health-kyverno "$(health_file management/kyverno-health.yaml)" --change-desc 'The continuous health check for the kyverno profile'\''s clusters' --allow-exists --quiet
+cub unit update --space sveltos-management health-kyverno "$(health_file management/kyverno-health.yaml)" --change-desc 'The continuous health check for the kyverno profile'\''s clusters' --quiet
 cub unit create --space sveltos-management delivery-kyverno-policies management/kyverno-policies.yaml --change-desc 'The profiles that deliver each kyverno-policies variant'\''s releases to its cluster' --allow-exists --quiet
 cub unit update --space sveltos-management delivery-kyverno-policies management/kyverno-policies.yaml --change-desc 'The delivery profiles for every kyverno-policies variant this plan holds' --quiet
 

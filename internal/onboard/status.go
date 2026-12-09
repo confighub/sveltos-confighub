@@ -283,7 +283,81 @@ func liveStatus(profile string, summary map[string]any, releases []release, chec
 			s.Message += "; this delivery profile has no health checks, so Sveltos does not wait for its workloads"
 		}
 	}
+	if d := lastDrift(features); d != "" {
+		s.Message = clip(s.Message + "; " + d)
+	}
 	return s, running
+}
+
+// lastDrift is what Sveltos v1.17.0 and later last put back on the cluster,
+// for a profile with syncMode ContinuousWithDriftDetection: when, and which
+// objects, from each feature's driftHistory. Earlier releases report none.
+func lastDrift(features []any) string {
+	type seen struct {
+		at     time.Time
+		object string
+	}
+	var when time.Time
+	var all []seen
+	truncatedAt := map[time.Time]bool{}
+	at := func(v any, or time.Time) time.Time {
+		if t, err := time.Parse(time.RFC3339, str(v)); err == nil {
+			return t.UTC()
+		}
+		return or
+	}
+	for _, f := range features {
+		h := obj(obj(f)["driftHistory"])
+		last := at(h["lastDetectedTime"], time.Time{})
+		latest := last
+		for _, r := range list(h["resources"]) {
+			r := obj(r)
+			name := str(r["name"])
+			if ns := str(r["namespace"]); ns != "" {
+				name = ns + "/" + name
+			}
+			if release := str(r["helmReleaseName"]); release != "" {
+				name += " (Helm release " + release + ")"
+			}
+			t := at(r["detectedTime"], last)
+			if t.After(latest) {
+				latest = t
+			}
+			all = append(all, seen{t, strings.TrimSpace(str(r["kind"]) + " " + name)})
+		}
+		if h["truncated"] == true {
+			truncatedAt[latest] = true
+		}
+		if latest.After(when) {
+			when = latest
+		}
+	}
+	if when.IsZero() {
+		return ""
+	}
+	// The history holds earlier changes too: only those put back at the
+	// latest time are named, each once.
+	var objects []string
+	named := map[string]bool{}
+	for _, o := range all {
+		if o.at.Equal(when) && !named[o.object] {
+			named[o.object] = true
+			objects = append(objects, o.object)
+		}
+	}
+	const most = 5
+	shown := objects
+	if len(shown) > most {
+		shown = shown[:most]
+	}
+	text := fmt.Sprintf("Sveltos last put back a change made on the cluster at %s", when.Format(time.RFC3339))
+	if len(shown) > 0 {
+		text += ": " + strings.Join(shown, ", ")
+	}
+	if len(objects) > len(shown) || truncatedAt[when] {
+		text += ", and more"
+	}
+	return text
 }
 
 // settleSlack is how long after a fetch Sveltos is given to start applying

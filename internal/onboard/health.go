@@ -238,6 +238,51 @@ end
 	return []*yaml.Node{check, watch}
 }
 
+// healthByRefs is a profile's continuous health check with its
+// ClusterHealthCheck naming the profile's clusters by clusterRefs, which
+// Sveltos v1.17.0 and later have, rather than selecting every cluster: for a
+// profile that names its clusters, so the check runs on those alone. The
+// scripts choose it by the version the management cluster runs.
+func healthByRefs(p Profile, checks []*yaml.Node) []*yaml.Node {
+	if len(checks) == 0 || p.Clusters != nil {
+		return nil
+	}
+	var refs []*yaml.Node
+	seen := map[ClusterRef]bool{}
+	for _, v := range p.Variants {
+		if seen[v.ClusterRef] {
+			continue
+		}
+		seen[v.ClusterRef] = true
+		refs = append(refs, mapping(
+			scalar("apiVersion"), scalar(v.ClusterRef.APIVersion),
+			scalar("kind"), scalar(v.ClusterRef.Kind),
+			scalar("namespace"), scalar(v.ClusterRef.Namespace),
+			scalar("name"), scalar(v.ClusterRef.Name)))
+	}
+	out := make([]*yaml.Node, len(checks))
+	for i, c := range checks {
+		out[i] = deepCopy(c)
+		if str(mapValue(out[i])["kind"]) != "ClusterHealthCheck" {
+			continue
+		}
+		spec := mapGet(out[i], "spec")
+		for j := 0; j+1 < len(spec.Content); j += 2 {
+			if spec.Content[j].Value == "clusterSelector" {
+				spec.Content[j], spec.Content[j+1] = scalar("clusterRefs"), seq(refs...)
+			}
+		}
+	}
+	return out
+}
+
+// mapValue decodes a mapping node.
+func mapValue(n *yaml.Node) map[string]any {
+	var v map[string]any
+	_ = n.Decode(&v)
+	return v
+}
+
 // nodeOf is a value as a YAML node.
 func nodeOf(v any) *yaml.Node {
 	var doc yaml.Node

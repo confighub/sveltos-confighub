@@ -52,6 +52,29 @@ ConfigHub, and the handover left each cluster's Secret with its uid and data
   as null, as oauth2-proxy does for its probe delays, stopped the handover
   for nothing.
 
+**What Sveltos v1.17.0 added, used where it helps** (#148). Measured with
+Sveltos v1.18.0 on kind ([the log](../examples/onboard/sveltos-v1.17-features-2026-12-09.log)).
+- **Drift put back.** `cub sveltos status` names what Sveltos last put back on
+  a cluster, and when, for a delivery profile with `syncMode:
+  ContinuousWithDriftDetection`. Sveltos reads that from each feature's
+  `driftHistory`. A Deployment scaled by hand was back within 10 seconds, and
+  the reading named it. See [the
+  guide](user/onboard-your-sveltos-fleet.md#live-status-in-confighub).
+- **A health check on the profile's clusters alone.** For a profile that names
+  its clusters by `clusterRefs`, `apply` also writes its ClusterHealthCheck
+  with `clusterRefs`, `management/<profile>-health-refs.yaml`. `apply.sh` and
+  `handover.sh` use it when the management cluster runs Sveltos v1.17.0 or
+  later, and the selector form, which checks every cluster, before that. On
+  v1.18.0 it matched the profile's two clusters and reported both healthy.
+- **`healthMonitoring` is not used.** Turned on for a delivery profile, Sveltos
+  made its own HealthCheck and ClusterHealthCheck, named `hm-<hash>` and
+  labelled with the ClusterSummary's uid. They check the objects the profile
+  delivered and report only unhealthy ones; on a healthy cluster the
+  condition read True and the report listed nothing. The check `apply`
+  writes does the same job on every Sveltos release, and `cub sveltos
+  status` already reads it, so `apply` keeps writing it. The agent memory
+  the option costs was not measured.
+
 ## 0.17.0, 2026-12-09
 
 **`cub sveltos watch` has Sveltos deliver again to a cluster rebuilt under
